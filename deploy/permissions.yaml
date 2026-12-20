@@ -1,0 +1,260 @@
+# ══════════════════════════════════════════════════════════════════
+# TestNet 权限种子单一真相源 (Single Source of Truth)
+#
+# 本文件是角色 / 权限 / 默认绑定的唯一权威定义。
+# deploy/testnet-pg.sql 的 PERMISSION-SEED 锚点区由 scripts/gen-permissions.py 从本文件生成,
+# 严禁手工编辑锚点区内容; 变更权限请修改本文件后运行:
+#
+#     python3 scripts/gen-permissions.py          # 生成写回
+#     python3 scripts/gen-permissions.py --check  # 校验 (CI / 发布前)
+#
+# 字段说明:
+#   roles.{id,code,name,description,sort_order,status}  角色 (sys_role)
+#   permissions.{id,code,name,type,path,menu_id}        权限 (sys_permission)
+#     id      生产语义 id (pg 方言直接使用, 下游引用不断裂)
+#     type    MENU / BUTTON / null (沿用生产现状)
+#     status / create_by  仅在偏离默认值 (ACTIVE / admin) 时显式写出
+#   bindings: 各角色默认绑定 (语义化声明)
+#     admin      = all                                    role 1 全量
+#     maintainer = menus-plus-nonsystem-buttons-and-dept
+#                 role 2 语义规则: 全部 MENU + 非系统按钮 + 部门查看/编辑
+#     user.explicit           role 3 显式清单 (驱动 pg 方言 + 契约测试)
+#     user.pg_legacy_patterns role 3 生产 LIKE 模式语义 (保真冻结, 驱动 pg 方言)
+# ══════════════════════════════════════════════════════════════════
+
+roles:
+  - {id: '1', code: 'SUPER_ADMIN', name: '超级管理员', description: '拥有所有权限', sort_order: 1, status: 'ACTIVE'}
+  - {id: '2', code: 'ADMIN', name: '管理员', description: '拥有大部分管理权限', sort_order: 2, status: 'ACTIVE'}
+  - {id: '3', code: 'USER', name: '普通用户', description: '普通用户权限', sort_order: 3, status: 'ACTIVE'}
+
+permissions:
+  - { id: 'menu-000', code: 'dashboard', name: '控制台', type: 'MENU', path: '/dashboard', menu_id: '' }
+  - { id: 'menu-020', code: 'project', name: '项目管理', type: 'MENU', path: '/project', menu_id: '' }
+  - { id: 'menu-030', code: 'asset', name: '资产管理', type: 'MENU', path: '/asset', menu_id: '' }
+  - { id: 'menu-040', code: 'asset-config', name: '资产规则', type: 'MENU', path: '/asset/config-group', menu_id: 'menu-030' }
+  - { id: 'menu-050', code: 'search', name: '空间测绘', type: 'MENU', path: '/search-group', menu_id: '' }
+  - { id: 'menu-060', code: 'workflow', name: '自动化', type: 'MENU', path: '/workflow-group', menu_id: '' }
+  - { id: 'menu-085', code: 'notification', name: '消息中心', type: 'MENU', path: '/notification', menu_id: '' }
+  - { id: 'menu-090', code: 'system', name: '系统管理', type: 'MENU', path: '/system', menu_id: '' }
+  - { id: 'menu-031', code: 'asset:company', name: '公司信息', type: 'MENU', menu_id: 'menu-030' }
+  - { id: 'menu-032', code: 'asset:domain', name: '主域名', type: 'MENU', menu_id: 'menu-030' }
+  - { id: 'menu-033', code: 'asset:subdomain', name: '子域名', type: 'MENU', menu_id: 'menu-030' }
+  - { id: 'menu-034', code: 'asset:ip', name: 'IP资产', type: 'MENU', menu_id: 'menu-030' }
+  - { id: 'menu-035', code: 'asset:port', name: '端口', type: 'MENU', menu_id: 'menu-030' }
+  - { id: 'menu-036', code: 'asset:web', name: 'Web资产', type: 'MENU', menu_id: 'menu-030' }
+  - { id: 'menu-037', code: 'asset:api', name: 'API', type: 'MENU', menu_id: 'menu-030' }
+  - { id: 'menu-038', code: 'asset:vul', name: '漏洞', type: 'MENU', menu_id: 'menu-030' }
+  - { id: 'menu-039', code: 'asset:app', name: 'APP/小程序', type: 'MENU', menu_id: 'menu-030' }
+  - { id: 'menu-041', code: 'asset:config:tag', name: '标签字典', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-042', code: 'asset:config:auto-tag', name: '自动打标', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-043', code: 'asset:config:ownership', name: '归属映射', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-044', code: 'asset:config:root-domain', name: '顶级域名配置', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-045', code: 'asset:config:access-rule', name: '黑白名单', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-046', code: 'asset:config:notification', name: '通知联动', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-047', code: 'asset:config:vul-type', name: '漏洞类型', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-048', code: 'asset:config:history-cleanup', name: '历史清理', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-049', code: 'asset:config:custom-field', name: '自定义字段', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-097', code: 'asset:config:test-scope', name: '测试授权边界', type: 'MENU', menu_id: 'menu-040' }
+  - { id: 'menu-051', code: 'search:query', name: '搜索', type: 'MENU', menu_id: 'menu-050' }
+  - { id: 'menu-052', code: 'search:engine', name: '测绘配置', type: 'MENU', menu_id: 'menu-050' }
+  - { id: 'menu-053', code: 'search:syntax', name: '语法配置', type: 'MENU', menu_id: 'menu-050', status: 'INACTIVE' }
+  - { id: 'menu-054', code: 'search:history', name: '搜索历史', type: 'MENU', menu_id: 'menu-050' }
+  - { id: 'menu-061', code: 'workflow:config', name: '工作流配置', type: 'MENU', menu_id: 'menu-060' }
+  - { id: 'menu-062', code: 'workflow:tool', name: '工具库', type: 'MENU', menu_id: 'menu-060' }
+  - { id: 'menu-063', code: 'workflow:runs', name: '执行记录', type: 'MENU', menu_id: 'menu-060' }
+  - { id: 'menu-064', code: 'task:list', name: '任务列表', type: 'MENU', menu_id: 'menu-060' }
+  - { id: 'menu-065', code: 'client:list', name: '节点列表', type: 'MENU', menu_id: '' }
+  - { id: 'menu-066', code: 'config-file:list', name: '配置文件', type: 'MENU', menu_id: 'menu-060' }
+  - { id: 'menu-091', code: 'system:user', name: '用户管理', type: 'MENU', menu_id: 'menu-090' }
+  - { id: 'menu-092', code: 'system:role', name: '角色管理', type: 'MENU', menu_id: 'menu-090' }
+  - { id: 'menu-093', code: 'system:dept', name: '部门管理', type: 'MENU', menu_id: 'menu-090' }
+  - { id: 'menu-094', code: 'system:permission', name: '权限配置', type: 'MENU', menu_id: 'menu-090' }
+  - { id: 'menu-095', code: 'system:config', name: '系统配置', type: 'MENU', menu_id: 'menu-090' }
+  - { id: 'menu-098', code: 'system:notification-channel', name: '通知渠道管理', type: 'MENU', menu_id: 'menu-090' }
+  - { id: 'menu-096', code: 'system:license', name: '授权管理', type: 'MENU', menu_id: 'menu-090' }
+  - { id: '102', code: 'system:user:view', name: '查看用户', type: 'BUTTON', menu_id: 'menu-091' }
+  - { id: '103', code: 'system:user:edit', name: '编辑用户', type: 'BUTTON', menu_id: 'menu-091' }
+  - { id: '112', code: 'system:role:view', name: '查看角色', type: 'BUTTON', menu_id: 'menu-092' }
+  - { id: '113', code: 'system:role:edit', name: '编辑角色', type: 'BUTTON', menu_id: 'menu-092' }
+  - { id: '122', code: 'system:dept:view', name: '查看部门', type: 'BUTTON', menu_id: 'menu-093' }
+  - { id: '123', code: 'system:dept:edit', name: '编辑部门', type: 'BUTTON', menu_id: 'menu-093' }
+  - { id: '142', code: 'system:permission:view', name: '查看权限', type: 'BUTTON', menu_id: 'menu-094' }
+  - { id: '143', code: 'system:permission:edit', name: '编辑权限', type: 'BUTTON', menu_id: 'menu-094' }
+  - { id: '152', code: 'system:config:view', name: '查看配置', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: '153', code: 'system:config:edit', name: '编辑配置', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: '154', code: 'notification:channel:view', name: '查看通知渠道', type: 'BUTTON', menu_id: 'menu-098' }
+  - { id: '155', code: 'notification:channel:edit', name: '管理通知渠道', type: 'BUTTON', menu_id: 'menu-098' }
+  - { id: 'btn-129', code: 'system:history-cleanup:manage', name: '管理全局历史清理', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: '161', code: 'system:license:manage', name: '管理授权', type: 'BUTTON', menu_id: 'menu-096' }
+  - { id: '1002', code: 'asset:company:view', name: '查看公司', type: null, menu_id: 'menu-031' }
+  - { id: '1003', code: 'asset:company:edit', name: '编辑公司', type: null, menu_id: 'menu-031' }
+  - { id: '1004', code: 'asset:company:export', name: '导出公司', type: null, menu_id: 'menu-031' }
+  - { id: '1012', code: 'asset:domain:view', name: '查看主域名', type: null, menu_id: 'menu-032' }
+  - { id: '1013', code: 'asset:domain:edit', name: '编辑主域名', type: null, menu_id: 'menu-032' }
+  - { id: '1014', code: 'asset:domain:export', name: '导出主域名', type: null, menu_id: 'menu-032' }
+  - { id: '1022', code: 'asset:subdomain:view', name: '查看子域名', type: null, menu_id: 'menu-033' }
+  - { id: '1023', code: 'asset:subdomain:edit', name: '编辑子域名', type: null, menu_id: 'menu-033' }
+  - { id: '1024', code: 'asset:subdomain:export', name: '导出子域名', type: null, menu_id: 'menu-033' }
+  - { id: '1032', code: 'asset:ip:view', name: '查看IP', type: null, menu_id: 'menu-034' }
+  - { id: '1033', code: 'asset:ip:edit', name: '编辑IP', type: null, menu_id: 'menu-034' }
+  - { id: '1034', code: 'asset:ip:export', name: '导出IP', type: null, menu_id: 'menu-034' }
+  - { id: '1042', code: 'asset:port:view', name: '查看端口', type: null, menu_id: 'menu-035' }
+  - { id: '1043', code: 'asset:port:edit', name: '编辑端口', type: null, menu_id: 'menu-035' }
+  - { id: '1044', code: 'asset:port:export', name: '导出端口', type: null, menu_id: 'menu-035' }
+  - { id: '1052', code: 'asset:web:view', name: '查看Web', type: null, menu_id: 'menu-036' }
+  - { id: '1053', code: 'asset:web:edit', name: '编辑Web', type: null, menu_id: 'menu-036' }
+  - { id: '1054', code: 'asset:web:export', name: '导出Web', type: null, menu_id: 'menu-036' }
+  - { id: '1062', code: 'asset:api:view', name: '查看API', type: null, menu_id: 'menu-037' }
+  - { id: '1063', code: 'asset:api:edit', name: '编辑API', type: null, menu_id: 'menu-037' }
+  - { id: '1064', code: 'asset:api:export', name: '导出API', type: null, menu_id: 'menu-037' }
+  - { id: '10005', code: 'asset:api:import', name: '导入API', type: null, menu_id: 'menu-037' }
+  - { id: '1082', code: 'asset:app:view', name: '查看APP', type: null, menu_id: 'menu-039' }
+  - { id: '1083', code: 'asset:app:edit', name: '编辑APP', type: null, menu_id: 'menu-039' }
+  - { id: '1084', code: 'asset:app:export', name: '导出APP', type: null, menu_id: 'menu-039' }
+  - { id: '10007', code: 'asset:app:import', name: '导入APP', type: null, menu_id: 'menu-039' }
+  - { id: '1072', code: 'asset:vul:view', name: '查看漏洞', type: null, menu_id: 'menu-038' }
+  - { id: '1073', code: 'asset:vul:edit', name: '编辑漏洞', type: null, menu_id: 'menu-038' }
+  - { id: '1074', code: 'asset:vul:export', name: '导出漏洞', type: null, menu_id: 'menu-038' }
+  - { id: '10006', code: 'asset:vul:import', name: '导入漏洞', type: null, menu_id: 'menu-038' }
+  - { id: '2000', code: 'asset:config:view', name: '查看配置', type: null, menu_id: 'menu-040' }
+  - { id: '2004', code: 'asset:config:edit', name: '编辑配置', type: null, menu_id: 'menu-040' }
+  - { id: '2002', code: 'asset:config:tag:view', name: '查看标签', type: null, menu_id: 'menu-041' }
+  - { id: '2003', code: 'asset:config:tag:edit', name: '编辑标签', type: null, menu_id: 'menu-041' }
+  - { id: '2012', code: 'asset:config:auto-tag:view', name: '查看规则', type: null, menu_id: 'menu-042' }
+  - { id: '2013', code: 'asset:config:auto-tag:edit', name: '编辑规则', type: null, menu_id: 'menu-042' }
+  - { id: '2022', code: 'asset:config:ownership:view', name: '查看映射', type: null, menu_id: 'menu-043' }
+  - { id: '2023', code: 'asset:config:ownership:edit', name: '编辑映射', type: null, menu_id: 'menu-043' }
+  - { id: '2032', code: 'asset:config:root-domain:view', name: '查看配置', type: null, menu_id: 'menu-044' }
+  - { id: '2033', code: 'asset:config:root-domain:edit', name: '编辑配置', type: null, menu_id: 'menu-044' }
+  - { id: '2042', code: 'asset:config:access-rule:view', name: '查看规则', type: null, menu_id: 'menu-045' }
+  - { id: '2043', code: 'asset:config:access-rule:edit', name: '编辑规则', type: null, menu_id: 'menu-045' }
+  - { id: '2052', code: 'asset:config:notification:view', name: '查看规则', type: null, menu_id: 'menu-046' }
+  - { id: '2053', code: 'asset:config:notification:edit', name: '编辑规则', type: null, menu_id: 'menu-046' }
+  - { id: '2062', code: 'asset:config:vul-type:view', name: '查看类型', type: null, menu_id: 'menu-047' }
+  - { id: '2063', code: 'asset:config:vul-type:edit', name: '编辑类型', type: null, menu_id: 'menu-047' }
+  - { id: '2072', code: 'asset:config:history-cleanup:view', name: '查看配置', type: null, menu_id: 'menu-048' }
+  - { id: '2073', code: 'asset:config:history-cleanup:edit', name: '编辑配置', type: null, menu_id: 'menu-048' }
+  - { id: '2074', code: 'asset:config:custom-field:view', name: '查看自定义字段', type: null, menu_id: 'menu-049' }
+  - { id: '2075', code: 'asset:config:custom-field:edit', name: '编辑自定义字段', type: null, menu_id: 'menu-049' }
+  - { id: '2076', code: 'asset:config:test-scope:view', name: '查看测试授权边界', type: null, menu_id: 'menu-097' }
+  - { id: '2077', code: 'asset:config:test-scope:edit', name: '编辑测试授权边界', type: null, menu_id: 'menu-097' }
+  - { id: 'btn-107', code: 'asset:stats:view', name: '查看统计', type: 'BUTTON', menu_id: 'menu-030' }
+  - { id: 'btn-101', code: 'asset:company:import', name: '导入公司', type: 'BUTTON', menu_id: 'menu-031' }
+  - { id: 'btn-102', code: 'asset:domain:import', name: '导入主域名', type: 'BUTTON', menu_id: 'menu-032' }
+  - { id: 'btn-103', code: 'asset:ip:import', name: '导入IP', type: 'BUTTON', menu_id: 'menu-034' }
+  - { id: 'btn-104', code: 'asset:port:import', name: '导入端口', type: 'BUTTON', menu_id: 'menu-035' }
+  - { id: 'btn-105', code: 'asset:subdomain:import', name: '导入子域名', type: 'BUTTON', menu_id: 'menu-033' }
+  - { id: 'btn-106', code: 'asset:web:import', name: '导入Web', type: 'BUTTON', menu_id: 'menu-036' }
+  - { id: '3002', code: 'search:query:execute', name: '执行搜索', type: null, menu_id: 'menu-051' }
+  - { id: '3003', code: 'search:query:import', name: '导入资产', type: null, menu_id: 'menu-051' }
+  - { id: '3012', code: 'search:engine:view', name: '查看配置', type: null, menu_id: 'menu-052' }
+  - { id: '3013', code: 'search:engine:edit', name: '编辑配置', type: null, menu_id: 'menu-052' }
+  - { id: '3022', code: 'search:syntax:view', name: '查看语法', type: null, menu_id: 'menu-053' }
+  - { id: '3023', code: 'search:syntax:edit', name: '编辑语法', type: null, menu_id: 'menu-053' }
+  - { id: '3032', code: 'search:history:view', name: '查看历史', type: null, menu_id: 'menu-054' }
+  - { id: '3033', code: 'search:history:delete', name: '删除历史', type: null, menu_id: 'menu-054' }
+  - { id: '4002', code: 'workflow:config:view', name: '查看工作流', type: null, menu_id: 'menu-061' }
+  - { id: '4003', code: 'workflow:config:edit', name: '编辑工作流', type: null, menu_id: 'menu-061' }
+  - { id: '4004', code: 'workflow:config:execute', name: '执行工作流', type: null, menu_id: 'menu-061' }
+  - { id: '4012', code: 'workflow:tool:view', name: '查看工具', type: null, menu_id: 'menu-062' }
+  - { id: '4013', code: 'workflow:tool:edit', name: '编辑工具', type: null, menu_id: 'menu-062' }
+  - { id: '4014', code: 'workflow:tool:execute', name: '运行工具', type: null, menu_id: 'menu-062' }
+  - { id: '4015', code: 'workflow:tool:test', name: '测试工具', type: null, menu_id: 'menu-062' }
+  - { id: '4022', code: 'workflow:runs:view', name: '查看记录', type: null, menu_id: 'menu-063' }
+  - { id: '4023', code: 'workflow:runs:control', name: '控制执行', type: null, menu_id: 'menu-063' }
+  - { id: '5002', code: 'task:list:view', name: '查看任务', type: null, menu_id: 'menu-064' }
+  - { id: '5003', code: 'task:list:edit', name: '编辑任务', type: null, menu_id: 'menu-064' }
+  - { id: '5004', code: 'task:list:execute', name: '执行任务', type: null, menu_id: 'menu-064' }
+  - { id: '6002', code: 'project:list:view', name: '查看项目', type: null, menu_id: 'menu-020' }
+  - { id: '6003', code: 'project:list:edit', name: '编辑项目', type: null, menu_id: 'menu-020' }
+  - { id: '7002', code: 'client:list:view', name: '查看节点', type: null, menu_id: 'menu-065' }
+  - { id: '7003', code: 'client:list:edit', name: '管理节点', type: null, menu_id: 'menu-065' }
+  - { id: 'perm-mcp-001', code: 'mcp:view', name: '查看MCP服务', type: 'MENU', menu_id: '', create_by: 'system' }
+  - { id: '8073', code: 'mcp:execute', name: '调用MCP工具', type: null, menu_id: '' }
+  - { id: '9101', code: 'history:view', name: '查看资产历史', type: null, menu_id: 'menu-030' }
+  - { id: '9102', code: 'history:rollback', name: '回滚资产版本', type: null, menu_id: 'menu-030' }
+  - { id: '9002', code: 'config-file:view', name: '查看文件', type: null, menu_id: 'menu-066' }
+  - { id: '9003', code: 'config-file:edit', name: '管理文件', type: null, menu_id: 'menu-066' }
+  - { id: '9004', code: 'config-file:download', name: '下载文件', type: null, menu_id: 'menu-066' }
+  - { id: '10002', code: 'notification:view', name: '查看通知', type: null, menu_id: 'menu-085' }
+  - { id: '10003', code: 'notification:manage', name: '管理通知', type: null, menu_id: 'menu-085' }
+  - { id: 'btn-110', code: 'file:upload', name: '上传文件', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: 'btn-111', code: 'file:download', name: '下载文件', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: 'btn-112', code: 'file:report', name: '生成报告', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: 'btn-113', code: 'storage:policy:view', name: '查看存储策略', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: 'btn-120', code: 'mock:manage', name: '管理Mock文件', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: 'btn-121', code: 'mock:execute', name: '执行Mock测试', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: 'btn-122', code: 'test:case:view', name: '查看测试用例', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: 'btn-123', code: 'test:case:edit', name: '管理测试用例', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: 'btn-124', code: 'test:case:run', name: '运行测试用例', type: 'BUTTON', menu_id: 'menu-095' }
+  - { id: 'btn-125', code: 'tool:registry:view', name: '查看DSL商店', type: 'BUTTON', menu_id: 'menu-062' }
+  - { id: 'btn-126', code: 'tool:registry:edit', name: '管理DSL商店配置', type: 'BUTTON', menu_id: 'menu-062' }
+  - { id: 'btn-127', code: 'tool:registry:install', name: '安装DSL商店资源', type: 'BUTTON', menu_id: 'menu-062' }
+  - { id: 'perm-http-001', code: 'http-record:view', name: '查看HTTP流量记录', type: 'MENU', menu_id: '', create_by: 'system' }
+  - { id: 'perm-http-002', code: 'http-record:export', name: '导出HAR流量文件', type: 'BUTTON', menu_id: 'perm-http-001', create_by: 'system' }
+  - { id: 'perm-http-003', code: 'http-record:delete', name: '删除HTTP流量记录', type: 'BUTTON', menu_id: 'perm-http-001', create_by: 'system' }
+  - { id: 'perm-http-004', code: 'http-record:relay', name: '发起HTTP中继请求', type: 'BUTTON', menu_id: 'perm-http-001', create_by: 'system' }
+  - { id: 'perm-integration-001', code: 'integration:snapshot:view', name: '导出集成资产快照', type: 'BUTTON', menu_id: '', create_by: 'system' }
+  - { id: 'perm-integration-002', code: 'integration:writeback:edit', name: '集成批量写回', type: 'BUTTON', menu_id: '', create_by: 'system' }
+  - { id: 'perm-integration-003', code: 'integration:webhook:view', name: '查看集成Webhook', type: 'BUTTON', menu_id: '', create_by: 'system' }
+  - { id: 'perm-integration-004', code: 'integration:webhook:edit', name: '管理集成Webhook', type: 'BUTTON', menu_id: '', create_by: 'system' }
+  - { id: 'perm-integration-005', code: 'integration:probe:execute', name: '发起定向探测代理请求', type: 'BUTTON', menu_id: '', create_by: 'system' }
+  - { id: 'perm-integration-006', code: 'integration:probe:view', name: '查看定向探测审计', type: 'BUTTON', menu_id: '', create_by: 'system' }
+bindings:
+  admin: all
+  maintainer:
+    rule: menus-plus-nonsystem-buttons-and-dept
+  user:
+    # role 3 显式清单 (由 pg 4.3 LIKE 模式映射到显式权限码派生)
+    explicit:
+      - 'asset'
+      - 'asset:api'
+      - 'asset:api:view'
+      - 'asset:app'
+      - 'asset:app:view'
+      - 'asset:app:edit'
+      - 'asset:company'
+      - 'asset:company:view'
+      - 'asset:domain'
+      - 'asset:domain:view'
+      - 'asset:ip'
+      - 'asset:ip:view'
+      - 'asset:port'
+      - 'asset:port:view'
+      - 'asset:subdomain'
+      - 'asset:subdomain:view'
+      - 'asset:vul'
+      - 'asset:vul:view'
+      - 'asset:web'
+      - 'asset:web:view'
+      - 'client:list'
+      - 'project'
+      - 'task:list'
+      - 'workflow'
+      - 'workflow:tool'
+    # 迁移说明: H2 现状 role 3 另有 6 个绑定码不在生产权限集中, 收拢时随之消亡:
+    #   - asset:list
+    #   - client
+    #   - project:list
+    #   - task
+    #   - workflow:list
+    #   - workflow:tool:list
+    # 生产 pg 4.3 的 LIKE 模式语义 (保真冻结, 生成 pg 方言绑定时逐字还原)
+    pg_legacy_patterns:
+      - { eq: 'dashboard', comment: '控制台' }
+      - { like: 'mcp%', comment: 'MCP' }
+      - { eq: 'project', comment: '项目管理' }
+      - { eq: 'asset', comment: '资产管理' }
+      - { like: 'asset:company' }
+      - { like: 'asset:domain' }
+      - { like: 'asset:subdomain' }
+      - { like: 'asset:ip' }
+      - { like: 'asset:port' }
+      - { like: 'asset:web' }
+      - { like: 'asset:api' }
+      - { like: 'asset:app' }
+      - { like: 'asset:vul' }
+      - { eq: 'search', comment: '空间测绘' }
+      - { like: 'search:%' }
+      - { like: '%:view', comment: '查看权限' }
+      - { like: '%:query' }

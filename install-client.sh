@@ -40,6 +40,15 @@ else
 fi
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 
+# ─── 安装目录安全边界 (TESTNET-4616) ─────────────────────────────────────────
+# --dir 一旦被误传为 / 、$HOME 或系统目录，uninstall 的 rm -rf 会删除任意目录。
+# 因此：① 校验拒绝空值/相对路径/根目录/系统目录/含 .. 的路径；
+#       ② 安装成功写入标记文件，uninstall 只删除带标记且落在允许根内的目录。
+INSTALL_MARKER=".testnet-client-install"
+SAFE_INSTALL_ROOTS=("/opt/testnet" "${HOME}" "/var/lib/testnet" "/usr/local/lib/testnet" "/srv/testnet")
+FORBIDDEN_INSTALL_DIRS=("/" "/bin" "/boot" "/dev" "/etc" "/home" "/lib" "/lib32" "/lib64" \
+    "/opt" "/proc" "/root" "/run" "/sbin" "/sys" "/srv" "/tmp" "/usr" "/var")
+
 CNB_RELEASE_BASE="https://cnb.cool/testnet0/testnet-public/-/releases/download"
 GITHUB_RELEASE_BASE="https://github.com/testnet0/testnet/releases/download"
 
@@ -57,8 +66,9 @@ usage() {
     echo -e "${BOLD}可选配置:${NC}"
     echo "  -n, --node-name   <NAME>   节点标识名称 (默认: 当前主机名)"
     echo "  -d, --dir         <PATH>   安装目录 (root 默认: /opt/testnet/client, 普通用户默认: ~/testnet-client)"
+    echo "                             仅接受允许根内的绝对路径: /opt/testnet、~/、/var/lib/testnet、/usr/local/lib/testnet、/srv/testnet"
     echo "  -c, --concurrent  <NUM>    最大并发任务数 (默认: 5)"
-    echo "  -v, --version     <VER>    指定版本 (默认: latest, 例如 v3.0.4)"
+    echo "  -v, --version     <VER>    指定版本 (默认: latest, 例如 v3.0.5)"
     echo "  --user                     强制使用普通用户级 systemd 自启服务 (免 root)"
     echo "  --system                   强制使用系统级 systemd 自启服务 (需要 sudo/root)"
     echo "  --no-systemd               仅安装文件，不注册 systemd 开机自启服务"
@@ -76,7 +86,7 @@ usage() {
     echo ""
     echo -e "${BOLD}快速安装示例:${NC}"
     echo "  # 普通用户一键安装 (自动适配系统/用户自启):"
-    echo "  bash install-client.sh -s https://testnet.iotaa.cn -k <SECRET> -n node-myhost --no-tls-verify"
+    echo "  bash install-client.sh -s https://your-server.example.com -k <SECRET> -n node-myhost --no-tls-verify"
     echo ""
     echo "  # 卸载清理:"
     echo "  bash install-client.sh uninstall --purge"
@@ -125,6 +135,109 @@ can_sudo() {
     return 1
 }
 
+# ─── 安装目录解析与校验 (TESTNET-4616) ──────────────────────────────────────
+# 词法上只接受绝对路径，并拒绝 . / .. / 连续斜杠；再解析已有前缀的物理路径，
+# 防止通过符号链接把安装/删除动作逃逸到允许根之外。
+resolve_install_dir() {
+    local p="$1"
+    local probe="$p"
+    local suffix=""
+    local phys
+
+    [[ "$p" == /* ]] || return 1
+
+    while [[ ! -e "$probe" ]]; do
+        [[ "$probe" == "/" ]] && break
+        suffix="/$(basename "$probe")${suffix}"
+        probe="$(dirname "$probe")"
+    done
+
+    phys=$(cd -P -- "$probe" 2>/dev/null && pwd -P) || return 1
+    printf '%s%s\n' "${phys%/}" "$suffix"
+}
+
+validate_install_dir() {
+    local raw="${1:-}"
+    local normalized
+    local resolved
+    local root
+    local root_resolved
+    local forbidden
+    local allowed=""
+
+    if [[ -z "$raw" ]]; then
+        echo -e "${RED}错误: --dir 不能为空，请指定安装目录${NC}" >&2
+        return 1
+    fi
+    if [[ "$raw" != /* ]]; then
+        echo -e "${RED}错误: --dir 必须是绝对路径: ${raw}${NC}" >&2
+        return 1
+    fi
+    case "$raw" in
+        *"//"*)
+            echo -e "${RED}错误: --dir 含连续斜杠，拒绝: ${raw}${NC}" >&2
+            return 1
+            ;;
+    esac
+
+    # 去掉尾部斜杠后按组件检查 . 与 ..
+    normalized="${raw}"
+    while [[ "$normalized" == */ ]]; do
+        normalized="${normalized%/}"
+    done
+    case "/${normalized}/" in
+        *"/../"*|*"/./"*)
+            echo -e "${RED}错误: --dir 不允许包含 . 或 .. 路径段: ${raw}${NC}" >&2
+            return 1
+            ;;
+    esac
+
+    for forbidden in "${FORBIDDEN_INSTALL_DIRS[@]}"; do
+        if [[ -z "$normalized" || "$normalized" == "$forbidden" ]]; then
+            echo -e "${RED}错误: --dir 禁止指向根目录或系统目录 (${raw})${NC}" >&2
+            return 1
+        fi
+    done
+
+    if ! resolved=$(resolve_install_dir "$normalized"); then
+        echo -e "${RED}错误: 无法解析 --dir 路径: ${raw}${NC}" >&2
+        return 1
+    fi
+
+    # 解析后必须严格位于允许的安装根之下（根目录本身也不允许）
+    for root in "${SAFE_INSTALL_ROOTS[@]}"; do
+        [[ -z "$root" || "$root" == "/" ]] && continue
+        root="${root%/}"
+        if [[ "$resolved" == "$root"/* ]]; then
+            allowed="yes"
+            break
+        fi
+        if root_resolved=$(resolve_install_dir "$root"); then
+            if [[ "$resolved" == "$root_resolved"/* ]]; then
+                allowed="yes"
+                break
+            fi
+        fi
+    done
+
+    if [[ "$allowed" != "yes" ]]; then
+        echo -e "${RED}错误: --dir 必须位于允许的安装根内 (${SAFE_INSTALL_ROOTS[*]})，拒绝: ${raw}${NC}" >&2
+        return 1
+    fi
+    return 0
+}
+
+# 写入安装标记：uninstall 只删除带此标记的目录
+write_install_marker() {
+    mkdir -p "$INSTALL_DIR"
+    {
+        echo "installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        echo "installed_by=${CURRENT_USER}"
+        echo "version=${VERSION}"
+    } > "${INSTALL_DIR}/${INSTALL_MARKER}"
+    chmod 0644 "${INSTALL_DIR}/${INSTALL_MARKER}" 2>/dev/null || true
+}
+
 # ─── 参数解析 ────────────────────────────────────────────────────────────────
 parse_args() {
     # 优先检测子命令
@@ -151,12 +264,13 @@ parse_args() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -s|--server-url)  SERVER_URL="$2"; shift 2 ;;
-            -k|--secret)      CLIENT_SECRET="$2"; shift 2 ;;
-            -n|--node-name)   NODE_NAME="$2"; shift 2 ;;
-            -d|--dir)         INSTALL_DIR="$2"; shift 2 ;;
-            -c|--concurrent)  MAX_CONCURRENT="$2"; shift 2 ;;
-            -v|--version)     VERSION="$2"; shift 2 ;;
+            # OPS-02: 带值参数先校验值存在, set -u 下缺参直接崩溃且报错晦涩
+            -s|--server-url)  [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; SERVER_URL="$2"; shift 2 ;;
+            -k|--secret)      [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; CLIENT_SECRET="$2"; shift 2 ;;
+            -n|--node-name)   [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; NODE_NAME="$2"; shift 2 ;;
+            -d|--dir)         [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; INSTALL_DIR="$2"; shift 2 ;;
+            -c|--concurrent)  [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; MAX_CONCURRENT="$2"; shift 2 ;;
+            -v|--version)     [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; VERSION="$2"; shift 2 ;;
             --user)           SYSTEMD_MODE="user"; INSTALL_SYSTEMD=true; shift ;;
             --system)         SYSTEMD_MODE="system"; INSTALL_SYSTEMD=true; shift ;;
             --no-systemd)     INSTALL_SYSTEMD=false; SYSTEMD_MODE="none"; shift ;;
@@ -166,6 +280,9 @@ parse_args() {
             *) echo -e "${RED}未知参数: $1${NC}"; usage; exit 1 ;;
         esac
     done
+
+    # TESTNET-4616: 任何使用安装目录的动作都先校验，非法 --dir 在触碰系统前退出
+    validate_install_dir "$INSTALL_DIR" || exit 1
 
     if [[ "$ACTION" == "install" ]]; then
         if [[ -z "$SERVER_URL" ]]; then
@@ -250,19 +367,17 @@ check_system() {
         echo -e "  ${YELLOW}⚠${NC} 自启动模式: 已禁用 (--no-systemd)"
     fi
 
-    # Docker 环境与权限检测
+    # Docker 环境与权限检测: 仅作提示，严禁据此改写配置 (docker.enabled 始终保持默认启用)
     if [[ -S /var/run/docker.sock ]]; then
         if [[ -w /var/run/docker.sock ]] || [[ $EUID -eq 0 ]] || groups "$CURRENT_USER" 2>/dev/null | grep -qw "docker"; then
             echo -e "  ${GREEN}✓${NC} Docker Socket 可访问，已就绪支持容器化扫描工具"
-            DOCKER_AVAILABLE=true
         else
-            echo -e "  ${YELLOW}⚠${NC} 检测到 Docker Socket，但当前用户 (${CURRENT_USER}) 暂无读写权限。"
-            echo -e "     建议后续执行: sudo usermod -aG docker ${CURRENT_USER} 后重新登录以赋权。"
-            DOCKER_AVAILABLE=true
+            echo -e "  ${YELLOW}⚠${NC} 检测到 Docker Socket，但当前用户 (${CURRENT_USER}) 暂无读写权限，容器化扫描工具将执行失败。"
+            echo -e "     建议执行: sudo usermod -aG docker ${CURRENT_USER} 后重新登录，再重启本服务即可。"
         fi
     else
-        echo -e "  ${YELLOW}⚠${NC} 未检测到 /var/run/docker.sock，仅支持原生 Shell/TCP/HTTP/DNS 工具"
-        DOCKER_AVAILABLE=false
+        echo -e "  ${YELLOW}⚠${NC} 未检测到 /var/run/docker.sock: 容器化扫描工具将无法执行 (不影响原生 Shell/HTTP/DNS/TCP 工具)。"
+        echo -e "     宿主机安装 Docker 后重启本服务即可自动启用，无需重新安装。"
     fi
 }
 
@@ -272,7 +387,7 @@ resolve_version_and_source() {
 
     if [[ "$VERSION" == "latest" ]]; then
         echo -n "  - 查询最新 Release 版本 ... "
-        local version_url="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/version.yml"
+        local version_url="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy/version.yml"
         local tmp_ver
         tmp_ver=$(mktemp)
         if fetch_url "$version_url" "$tmp_ver" 2>/dev/null && [[ -s "$tmp_ver" ]]; then
@@ -281,7 +396,7 @@ resolve_version_and_source() {
             if [[ -n "$parsed" ]]; then VERSION="$parsed"; fi
         fi
         rm -f "$tmp_ver"
-        if [[ "$VERSION" == "latest" ]]; then VERSION="v3.0.4"; fi
+        if [[ "$VERSION" == "latest" ]]; then VERSION="v3.3.0"; fi
         echo -e "${GREEN}${VERSION}${NC}"
     fi
 
@@ -419,17 +534,16 @@ write_config() {
         cp "$config_path" "$backup"
     fi
 
-    local docker_enabled="false"
-    if [[ "$DOCKER_AVAILABLE" == "true" ]]; then docker_enabled="true"; fi
-
     tee "$config_path" >/dev/null <<EOF
 # TestNet 扫描探针配置文件
 # 由 install-client.sh 自动生成于 $(date)
+# 除连接参数外均与客户端内置默认值一致，未列出的配置项同样走内置默认值。
 
 server:
   url: "${SERVER_URL}"
   secret: "${CLIENT_SECRET}"
-  timeout: 30s
+  # 常规请求超时；长轮询使用独立 Client (task.poll_timeout + 10s 余量)，不受此值约束
+  timeout: 60s
   tls:
     enabled: ${tls_enabled}
     insecure_skip_verify: ${tls_insecure_str}
@@ -443,7 +557,6 @@ task:
   max_concurrent: ${MAX_CONCURRENT}
   poll_timeout: 30s
   poll_interval: 5s
-  execution_timeout: 300s
   retry:
     max_attempts: 3
     initial_delay: 1s
@@ -455,15 +568,16 @@ logging:
   format: "json"
   output: "stdout"
 
+# Docker 执行引擎: 始终保持启用，本脚本不会依据安装时环境擅自关闭。
+# 宿主机需安装 Docker 且当前用户可访问 /var/run/docker.sock；
+# 确实不需要容器化工具时再手动将 enabled 改为 false。
+# pull_timeout / run_timeout / remove_on_exit 未列出，使用客户端内置默认值。
 docker:
-  enabled: ${docker_enabled}
+  enabled: true
   socket: "/var/run/docker.sock"
-  pull_timeout: 5m
-  run_timeout: 10m
-  remove_on_exit: true
 
 http:
-  timeout: 30s
+  timeout: 180s
   max_redirects: 5
 
 dns:
@@ -475,6 +589,10 @@ dns:
 tcp:
   timeout: 10s
   banner_timeout: 5s
+
+# 客户端自更新总开关 (关闭后仍上报版本并收到升级提示，但不自动下载/替换/重启)
+upgrade:
+  enabled: true
 EOF
 
     echo -e "  ${GREEN}✓${NC} 配置文件已就绪: ${config_path}"
@@ -679,6 +797,30 @@ cmd_update() {
         echo -e "${RED}下载新版本失败${NC}"; exit 1
     fi
 
+    # 完整性预检: 与全新安装路径同等严格。损坏包绝不进入换装流程,
+    # 否则旧二进制已改名、新包解压失败, 节点将停在"服务已停、无二进制"的瘫痪状态。
+    if ! tar -tzf "$tarball" >/dev/null 2>&1; then
+        echo -e "${RED}错误: 新版本压缩包损坏，已中止升级 (现有安装未受影响)${NC}"
+        exit 1
+    fi
+
+    # 解压到暂存目录先行校验, 确认可执行文件存在后再触碰现有安装。
+    # 严禁直接解压覆盖安装目录: 发布包内附带 configs/config.yaml 模板,
+    # 直接解压会把节点已配置的 server.url/secret 覆盖回模板默认值,
+    # 而客户端拒绝以默认 secret 启动, 等于升级一次瘫痪一个节点。
+    mkdir -p "${tmp_dir}/staging"
+    if ! tar -xzf "$tarball" -C "${tmp_dir}/staging" --strip-components=0; then
+        echo -e "${RED}错误: 新版本解压失败，已中止升级 (现有安装未受影响)${NC}"
+        exit 1
+    fi
+    local staged_bin
+    staged_bin=$(find "${tmp_dir}/staging" -maxdepth 1 -type f -name "testnet-client*" ! -name "*.yaml" ! -name "*.yml" ! -name "*.bak*" | head -1)
+    if [[ -z "$staged_bin" ]]; then
+        echo -e "${RED}错误: 新版本包中未找到可执行文件，已中止升级 (现有安装未受影响)${NC}"
+        exit 1
+    fi
+    chmod +x "$staged_bin"
+
     # 停止旧服务
     detect_active_service
     if [[ "$ACTIVE_SERVICE_TYPE" != "none" ]]; then
@@ -687,26 +829,39 @@ cmd_update() {
         pkill -f "testnet-client.*--config" 2>/dev/null || true
     fi
 
-    # 备份旧二进制
-    if [[ -f "${INSTALL_DIR}/${BIN_NAME}" ]]; then
-        mv "${INSTALL_DIR}/${BIN_NAME}" "${INSTALL_DIR}/${BIN_NAME}.bak.$(date +%Y%m%d%H%M%S)"
+    # 备份旧二进制 (符号链接一并整体改名, 目标文件留待新版本覆盖)
+    local backup_bin=""
+    if [[ -f "${INSTALL_DIR}/${BIN_NAME}" || -L "${INSTALL_DIR}/${BIN_NAME}" ]]; then
+        backup_bin="${INSTALL_DIR}/${BIN_NAME}.bak.$(date +%Y%m%d%H%M%S)"
+        mv "${INSTALL_DIR}/${BIN_NAME}" "$backup_bin"
     fi
 
-    # 解压新文件
-    tar -xzf "$tarball" -C "$INSTALL_DIR" --strip-components=0
-    local actual_bin
-    actual_bin=$(find "$INSTALL_DIR" -maxdepth 1 -type f -name "testnet-client*" ! -name "*.yaml" ! -name "*.yml" ! -name "*.bak*" | head -1)
-    chmod +x "$actual_bin"
-    ln -sf "$actual_bin" "${INSTALL_DIR}/${BIN_NAME}"
+    # 仅换装二进制, 严禁触碰 configs/ (节点配置保持用户现状)
+    local staged_basename
+    staged_basename=$(basename "$staged_bin")
+    if ! cp -f "$staged_bin" "${INSTALL_DIR}/${staged_basename}"; then
+        echo -e "${RED}错误: 新版本二进制写入失败${NC}"
+        if [[ -n "$backup_bin" ]]; then
+            mv "$backup_bin" "${INSTALL_DIR}/${BIN_NAME}"
+            echo -e "${YELLOW}已回滚至旧版本二进制${NC}"
+        fi
+        exit 1
+    fi
+    chmod +x "${INSTALL_DIR}/${staged_basename}"
+    if [[ "$staged_basename" != "$BIN_NAME" ]]; then
+        ln -sf "${INSTALL_DIR}/${staged_basename}" "${INSTALL_DIR}/${BIN_NAME}" \
+            || { echo -e "${RED}错误: 创建统一入口软链接失败${NC}";
+                 if [[ -n "$backup_bin" ]]; then mv "$backup_bin" "${INSTALL_DIR}/${BIN_NAME}"; echo -e "${YELLOW}已回滚至旧版本二进制${NC}"; fi
+                 exit 1; }
+    fi
 
-    echo -e "${GREEN}✓ 二进制更新成功: ${VERSION}${NC}"
+    echo -e "${GREEN}✓ 二进制更新成功: ${VERSION} (节点配置保持不变)${NC}"
+
+    # TESTNET-4616: 兼容早期无标记的安装，升级成功后补写安装标记
+    write_install_marker
 
     # 重新启动服务
-    if [[ "$ACTIVE_SERVICE_TYPE" != "none" ]]; then
-        cmd_manage "start"
-    else
-        cmd_manage "start"
-    fi
+    cmd_manage "start"
     echo -e "${GREEN}✅ 客户端已平滑升级并重启完成！${NC}"
 }
 
@@ -714,6 +869,23 @@ cmd_update() {
 cmd_uninstall() {
     print_header
     echo -e "${YELLOW}>>> 准备卸载 TestNet 扫描探针客户端...${NC}"
+
+    # TESTNET-4616: 卸载前先确认目标是本脚本创建的安装目录（带安装标记且位于允许根内），
+    # 校验失败必须在停服务/杀进程/rm -rf 之前退出，避免 --dir 误传删掉任意目录。
+    validate_install_dir "$INSTALL_DIR" || exit 1
+    if [[ -e "$INSTALL_DIR" ]]; then
+        local resolved_dir
+        if ! resolved_dir=$(resolve_install_dir "$INSTALL_DIR"); then
+            echo -e "${RED}错误: 无法解析安装目录，已中止卸载: ${INSTALL_DIR}${NC}"
+            exit 1
+        fi
+        if [[ ! -f "${resolved_dir}/${INSTALL_MARKER}" ]]; then
+            echo -e "${RED}错误: ${INSTALL_DIR} 缺少安装标记 ${INSTALL_MARKER}，不是本脚本创建的安装目录${NC}"
+            echo -e "${RED}已拒绝执行卸载，未删除任何文件${NC}"
+            echo -e "${YELLOW}如确认无误，请人工执行: rm -rf '${INSTALL_DIR}'${NC}"
+            exit 1
+        fi
+    fi
 
     detect_active_service
 
@@ -743,8 +915,10 @@ cmd_uninstall() {
     fi
 
     # 2. 终止残留进程
+    # OPS-01: pgrep -f "testnet-client" 会匹配到执行链自身 (testnet-client-ctl
+    # 或脚本路径本身含关键字), kill 前必须排除本脚本与父进程, 否则卸载自杀中断
     local pids
-    pids=$(pgrep -f "testnet-client" || true)
+    pids=$(pgrep -f "testnet-client" | grep -vwE "^($$|$PPID)$" || true)
     if [[ -n "$pids" ]]; then
         echo -e "  - 终止残留客户端进程: ${pids}"
         kill $pids 2>/dev/null || true
@@ -768,12 +942,16 @@ cmd_uninstall() {
 
     # 4. 可选彻底清理持久化节点 ID 与缓存
     if [[ "$PURGE_DATA" == "true" ]]; then
-        echo -e "  - 彻底清理本地缓存与节点指纹 (~/.testnet) ..."
-        rm -rf "${HOME}/.testnet"
-        if [[ $EUID -eq 0 ]]; then
-            rm -rf /root/.testnet
+        if [[ -z "${HOME:-}" || "$HOME" == "/" ]]; then
+            echo -e "${RED}错误: HOME 环境变量异常 (${HOME:-<empty>})，已跳过缓存清理${NC}"
+        else
+            echo -e "  - 彻底清理本地缓存与节点指纹 (~/.testnet) ..."
+            rm -rf "${HOME}/.testnet"
+            if [[ $EUID -eq 0 && -d /root/.testnet ]]; then
+                rm -rf /root/.testnet
+            fi
+            echo -e "  ${GREEN}✓${NC} 历史缓存已清理完毕"
         fi
-        echo -e "  ${GREEN}✓${NC} 历史缓存已清理完毕"
     else
         echo -e "  ${YELLOW}ℹ${NC} 提示: 节点的持久化 ID 与缓存仍保留在 ~/.testnet/。若需彻底删除请运行: rm -rf ~/.testnet"
     fi
@@ -796,6 +974,7 @@ main() {
             download_and_extract
             write_config
             setup_systemd
+            write_install_marker
             echo ""
             echo -e "${GREEN}================================================================${NC}"
             echo -e "${GREEN}  ✅ TestNet 扫描探针部署成功！${NC}"

@@ -1,0 +1,26 @@
+/* 全站截图统一展示样式：圆角 + 分隔线边框 + 轻阴影，深浅主题自动适配 */
+.vp-doc img {
+  border-radius: 8px;
+  border: 1px solid var(--vp-c-divider);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+}
+
+/* 首页 hero 区不加边框阴影 */
+.VPHome .vp-doc img,
+.VPHome img {
+  border: none;
+  box-shadow: none;
+}
+
+/* 文档页 H1 统一为品牌渐变（覆盖 teek 默认粉紫渐变） */
+.vp-doc h1 {
+  background: linear-gradient(120deg, #6366f1 20%, #8b5cf6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* 深色模式下截图边框适配 */
+.dark .vp-doc img {
+  border-color: var(--vp-c-divider);
+}

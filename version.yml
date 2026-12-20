@@ -1,10 +1,8 @@
-version: v3.0.4
-files:
-  - testnet.sh:0d7aed448f3f3332827a71d2c0f32321
-  - docker-compose.yml:8316019b70b0e49de5e5973bd7a27727
-  - testnet-pg.sql:901552b0481cc9e031cb771c2f2e9f7e
-  - nginx.conf:bf27bed84105924a802db05ec5c2fd93
-  - gen-certs.sh:312349c434fc529f95f7ff21046a0f81
-  - certs/server.crt:6464927556bf29b12098fa9b71dd2285
-  - certs/server.key:9ea015174189a661ebbf4bb3da6b91f3
-  - version.yml
+# =====================================================================
+# 兼容说明 (供旧版 v3.0.4 实例使用): 部署层已迁移至 deploy/ 目录,
+# 真实部署清单见 deploy/version.yml。
+# 本文件有意不携带 files 清单: 旧版服务端版本检测与 install-client.sh
+# 仍从本路径读取版本号; 旧版 testnet.sh update 将按既有分支跳过文件
+# 同步、继续拉取新镜像。完整迁移请重跑根目录 install.sh。
+# =====================================================================
+version: v3.3.0

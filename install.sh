@@ -9,15 +9,15 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-CNB_BASE_URL="https://cnb.cool/testnet0/testnet-public/-/git/raw/main"
-GITHUB_BASE_URL="https://raw.githubusercontent.com/testnet0/testnet/main"
+CNB_BASE_URL="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy"
+GITHUB_BASE_URL="https://raw.githubusercontent.com/testnet0/testnet/main/deploy"
 
 # 统一 HTTP 探测辅助: 输出目标 URL 的 HTTP 状态码 (探测失败输出 000)
 # 兼容 curl / wget 双环境, 两者都不存在时明确报错退出
 probe_url_status() {
     local url="$1" status
     if command -v curl >/dev/null 2>&1; then
-        status=$(curl -o /dev/null -s -w "%{http_code}" --connect-timeout 2 "$url") || status="000"
+        status=$(curl -o /dev/null -s -w "%{http_code}" --connect-timeout 2 -m 5 "$url") || status="000"
     elif command -v wget >/dev/null 2>&1; then
         wget --spider --timeout=2 --tries=1 "$url" >/dev/null 2>&1 && status="200" || status="000"
     else
@@ -75,9 +75,10 @@ check_docker() {
     if ! command -v docker >/dev/null 2>&1; then
         echo -e "${YELLOW}未检测到 Docker，准备自动安装...${NC}"
         if command -v curl >/dev/null 2>&1; then
-            curl -fsSL https://get.docker.com | bash -s docker
+            # 网络调用强制带超时: 下载源挂起会令安装脚本永久阻塞 (超时类缺陷扩散)
+            curl -fsSL --connect-timeout 5 -m 60 https://get.docker.com | bash -s docker
         elif command -v wget >/dev/null 2>&1; then
-            wget -qO- https://get.docker.com | bash -s docker
+            wget -qO- --timeout=60 -t 2 https://get.docker.com | bash -s docker
         else
             echo -e "${RED}Error: 系统缺少 curl 与 wget，无法自动安装 Docker，请先安装其中之一后重试。${NC}"
             exit 1
@@ -105,18 +106,19 @@ download_resources() {
     fi
     echo -e "${GREEN}成功${NC}"
 
-    local files=($(grep -A 50 "^files:" version.yml | grep "^  -" | sed 's/^  - //'))
+    local files=($(grep -A 100 "^files:" version.yml | grep "^  -" | sed 's/^  - //'))
     if [ ${#files[@]} -eq 0 ]; then
         echo -e "${RED}Error: 无法从 version.yml 中解析到文件清单。${NC}"
         exit 1
     fi
 
     for entry in "${files[@]}"; do
-        local file=$(echo "$entry" | cut -d':' -f1)
+        local file="${entry%%:*}"
+        local expected_md5="${entry##*:}"
         if [ "$file" = "version.yml" ] || [ "$file" = "install.sh" ]; then
             continue
         fi
-        
+
         local dir_part=$(dirname "$file")
         if [ "$dir_part" != "." ]; then
             mkdir -p "$dir_part"
@@ -124,11 +126,27 @@ download_resources() {
 
         echo -n -e "  - 拉取 $file ... "
         fetch_url "$SELECTED_SOURCE/$file" "$file"
-        if [ $? -ne 0 ] || grep -qE "^\{|^<html>" "$file"; then
+        if [ $? -ne 0 ] || [ ! -s "$file" ] || grep -qE "^\{|^<html>" "$file"; then
             echo -e "${RED}失败${NC}"
             exit 1
         fi
-        echo -e "${GREEN}成功${NC}"
+        # 完整性校验: 清单自带的 MD5 必须在脚本执行前生效。
+        # 注意该清单与文件同源下载, 只能防传输损坏/截断, 不能对抗同源劫持 (签名校验见 SECURITY.md)
+        local actual_md5=$(md5sum "$file" 2>/dev/null | cut -d' ' -f1)
+        if [ -z "$actual_md5" ] || [ "$actual_md5" != "$expected_md5" ]; then
+            echo -e "${RED}失败 (MD5 校验不一致: 期望 ${expected_md5}, 实际 ${actual_md5})${NC}"
+            exit 1
+        fi
+        # shell 脚本必须以 #! 开头, 拒绝将 404 文案等非脚本内容当命令执行
+        case "$file" in
+            *.sh)
+                if ! head -1 "$file" | grep -q '^#!'; then
+                    echo -e "${RED}失败 (非可执行脚本内容)${NC}"
+                    exit 1
+                fi
+                ;;
+        esac
+        echo -e "${GREEN}成功 (MD5 校验通过)${NC}"
     done
     
     chmod +x testnet.sh gen-certs.sh 2>/dev/null || true

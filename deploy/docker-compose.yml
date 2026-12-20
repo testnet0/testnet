@@ -1,0 +1,163 @@
+services:
+  db:
+    image: ${OFFICIAL_REGISTRY:-}postgres:17-alpine
+    container_name: testnet-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-testnet}
+      POSTGRES_PASSWORD: ${DB_ROOT_PASSWORD}
+      POSTGRES_DB: testnet
+    volumes:
+      - testnet-db-data:/var/lib/postgresql/data
+      # v1 业务 schema 基线 (sys_user / 资产表 / 权限种子; Go vnext v1 API 只读写不改表)
+      - ./testnet-pg.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-testnet} -d testnet"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - testnet-backend
+
+  testnet-server:
+    image: ${DOCKER_REGISTRY:-}testnet-server:${TESTNET_VERSION:-latest}
+    container_name: testnet-server
+    restart: unless-stopped
+    # Go vnext 单二进制 (vnext/): REST / MCP / healthz, 单进程 --role=all, 单库单 DSN
+    environment:
+      # --- HTTP 面 (REST/MCP) ------------------------------------------------
+      TESTNET_HTTP_ADDR: ":8080"
+      TESTNET_PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://localhost:3100}
+      TESTNET_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+      TESTNET_JWT_SECRET: ${JWT_SECRET}
+      TESTNET_MCP_API_KEY: ${TESTNET_MCP_API_KEY:-}
+      # --- 唯一业务数据库 (vnext v1 API 自动迁移建表) --------------------------
+      TESTNET_PG_DSN: postgres://${DB_USERNAME:-testnet}:${DB_ROOT_PASSWORD}@db:5432/testnet?sslmode=disable
+      # --- 扫描节点注册密钥 (兼容既有 testnet-client 节点) -------------------
+      TESTNET_CLIENT_SECRET: ${TESTNET_CLIENT_SECRET}
+      # --- 管理员首装引导 -----------------------------------------------------
+      TESTNET_ADMIN_PASSWORD: ${ADMIN_INIT_PASSWORD:-}
+      # --- 授权 --------------------------------------------------------------
+      TESTNET_V1_LICENSE_ENABLED: ${LICENSE_ENABLED:-false}
+      TESTNET_V1_LICENSE_DIR: /app/.license
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./license/server:/app/.license
+      # 上传根目录 (v1 sys.storage.localPath 与 TESTNET_V1_UPLOAD_DIR 同为 /app/uploads)
+      - serveruploads:/app/uploads
+    healthcheck:
+      # distroless 镜像无 shell/curl, 用二进制内置 healthcheck 子命令探活
+      test: ["CMD", "/usr/local/bin/testnet-server", "healthcheck", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "2.0"
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - testnet-backend
+      - testnet-frontend
+
+  testnet-web:
+    image: ${DOCKER_REGISTRY:-}testnet-web:${TESTNET_VERSION:-latest}
+    container_name: testnet-web
+    restart: unless-stopped
+    ports:
+      - "3100:443"
+    volumes:
+      - ./certs:/etc/nginx/certs:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      testnet-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -kfs -o /dev/null https://127.0.0.1/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.5"
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - testnet-frontend
+
+  testnet-client:
+    image: ${DOCKER_REGISTRY:-}testnet-client:${TESTNET_VERSION:-latest}
+    container_name: testnet-client
+    restart: unless-stopped
+    environment:
+      TESTNET_SERVER_URL: http://testnet-server:8080
+      TESTNET_CLIENT_SECRET: ${TESTNET_CLIENT_SECRET}
+      TESTNET_NODE_NAME: ${TESTNET_NODE_NAME:-}
+      TESTNET_DATA_DIR: /opt/testnet/client-data
+      TESTNET_WORK_DIR: /opt/testnet/client-work
+      # 容器形态显式禁用二进制自更新 (升级走镜像换 tag: testnet.sh update)
+      TESTNET_DEPLOY_MODE: docker
+    volumes:
+      # WARNING: Docker socket mount grants full control over the host Docker daemon.
+      # This is required for containerized tool execution but presents a privilege escalation risk.
+      # In production, consider using Docker-in-Docker (DinD) or rootless Docker alternatives.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./client-data:/opt/testnet/client-data
+      - ./client-work:/opt/testnet/client-work
+      - /tmp:/tmp
+    depends_on:
+      testnet-server:
+        condition: service_healthy
+    healthcheck:
+      # busybox pgrep -x 按完整 cmdline 精确匹配, 而入口以 "./testnet-client" 启动会永远 miss,
+      # 导致 client 容器常显 unhealthy; -f 按完整命令行子串匹配才可靠
+      test: ["CMD-SHELL", "pgrep -f testnet-client || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - testnet-frontend
+
+volumes:
+  testnet-db-data:
+  serveruploads:
+
+networks:
+  testnet-backend:
+    internal: true
+  testnet-frontend:

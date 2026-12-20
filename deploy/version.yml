@@ -1,0 +1,17 @@
+# TestNet 部署发布清单 (deploy/ 目录)
+# 说明:
+#   - files 内路径相对本文件所在目录 (deploy/), 同时也是在线下载 URL 的相对路径;
+#   - 根目录另有兼容版 version.yml (仅含 version 字段), 供旧版 v3.0.4 实例的版本检测使用;
+#   - install.sh / install-client.sh 为安装入口, 留在仓库根目录, 不在本清单内。
+# 修改清单内任何文件后运行: python3 scripts/update_version_md5.py
+version: v3.3.0
+files:
+  - testnet.sh:5962ca188385a13a5077c341b9d10339
+  - docker-compose.yml:0d65a8c74cff2b3ea128bec8eace6caf
+  - testnet-pg.sql:3d00262473c3dcb80ef13854b8083651
+  - nginx.conf:195d6e2e79e85a32ad4ff7d3601bd81b
+  - gen-certs.sh:a3cf604888ccab95f483ce8df99cb264
+  - certs/server.crt:6464927556bf29b12098fa9b71dd2285
+  - certs/server.key:9ea015174189a661ebbf4bb3da6b91f3
+  - testnet.ps1:890f5d0e19d0a2e67ef864a3ff726546
+  - version.yml

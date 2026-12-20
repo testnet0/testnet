@@ -70,16 +70,27 @@ curl -fsSL https://cnb.cool/testnet0/testnet-public/-/git/raw/main/install.sh | 
 
 ### 开发者快速启动 (Developer Onboarding)
 
-#### 1. 启动基础依赖 (PostgreSQL 16 & Redis 7)
+> **架构迁移说明**：TestNet 后端已完成从 Java/Spring Boot 到 **Go（`vnext/`）** 的全量迁移（验收见 TESTNET-5057 / TESTNET-5110），新功能统一在 `vnext/` 开发。旧 Java 工程 `testnet-server/` 已整体移除；当前所有业务 API（统一为 v1 基线）、MCP（`/mcp/v1`）与 WebSocket（`/api/ws`）均由 `vnext/` Go 后端提供。
+
+#### 1. 启动数据库依赖 (PostgreSQL 16+)
 ```bash
 docker compose -f docker/docker-compose-dev.yml up -d
+# 首次初始化 schema（数据库为空时执行）
+psql -h 127.0.0.1 -U root -d testnet -f deploy/testnet-pg.sql
 ```
 
-#### 2. 启动后端 (Spring Boot 3.4.3)
+#### 2. 启动后端 (Go 1.24+, `vnext/`)
 ```bash
-cd testnet-server
-mvn spring-boot:run
+cd vnext
+TESTNET_HTTP_ADDR=:8081 \
+TESTNET_PG_DSN="postgres://root:root@127.0.0.1:5432/testnet?sslmode=disable" \
+TESTNET_V1_LICENSE_ENABLED=false \
+TESTNET_CLIENT_SECRET=default-client-secret-for-dev-environment-32chars \
+TESTNET_MCP_API_KEY=default-mcp-api-key-for-dev-environment \
+go run ./cmd/testnet
 ```
+
+> 健康检查：`curl -s http://127.0.0.1:8081/healthz` 与 `curl -s http://127.0.0.1:8081/readyz`。容器化部署清单见 [`vnext/deploy/README.md`](./vnext/deploy/README.md)。
 
 #### 3. 启动前端 (Vue 3.5 & Vite 8)
 ```bash
@@ -88,10 +99,10 @@ npm install
 npm run dev
 ```
 
-#### 4. 启动扫描节点 (Go 1.21+)
+#### 4. 启动扫描节点 (Go 1.25+)
 ```bash
 cd testnet-client
-go run ./cmd -server http://localhost:8081 -secret default-client-secret-for-dev-environment-32chars -name MyNode
+go run ./cmd -server http://localhost:8081 -secret default-client-secret-for-dev-environment-32chars -name MyNode --allow-insecure-dev
 ```
 
 ---
@@ -99,11 +110,13 @@ go run ./cmd -server http://localhost:8081 -secret default-client-secret-for-dev
 ## 项目结构 (Directory Structure)
 ```text
 TestNet/
-├── testnet-server/     # Java 后端核心服务 (Spring Boot 3.4, JDK 17)
+├── vnext/              # Go 后端核心服务 (Go 1.24+, v1 API / MCP / WebSocket / 编排引擎)
 ├── testnet-web/        # Vue 3 前端管理端 (Vite, Naive UI, UnoCSS)
-├── testnet-client/     # Go 分布式扫描节点 (Go 1.21+)
-├── testnet-registry/   # DSL 工具与工作流文件
-├── deploy/             # Docker Compose 部署、Nginx、初始化 SQL
+├── testnet-client/     # Go 分布式扫描节点 (Go 1.25+)
+├── deploy/             # 部署发布层: testnet.sh / docker-compose.yml / testnet-pg.sql / nginx.conf / certs / version.yml (安装器 install.sh 保留在仓库根目录)
+├── testnet-docs/       # VitePress 文档站 (中英双语)
+├── docs/               # 技术设计与协同规范文档
+├── tests/              # 跨模块 API/MCP/工作流/GUI 测试套件
 └── scripts/            # 开发辅助脚本
 ```
 
@@ -111,28 +124,30 @@ TestNet/
 
 ## 常用命令与测试说明
 
-### 1. 后端 (Java)
+### 1. 后端 (Go, `vnext/`)
 ```bash
-cd testnet-server
-mvn clean package -Dmaven.test.skip=true  # 打包（跳过测试）
-mvn test                                 # 运行所有测试并生成覆盖率报告
-mvn test -Dtest=ClassName                # 使用 H2 运行单个测试类
+cd vnext
+go build ./...              # 编译全部包与二进制 (cmd/testnet)
+go vet ./...                # 静态检查
+go test -count=1 ./...      # 运行单元测试（配置 TESTNET_PG_DSN 可联动真实 PG 集成测试）
 ```
 
-### 2. 前端 (Vue 3)
+### 2. 前端 (Vue 3, `testnet-web/`)
 ```bash
 cd testnet-web
-npm run build           # 生产打包
-npm run test:run        # 运行 Vitest 测试
-npm run format          # 代码格式化 (Prettier)
+npm run build               # 类型检查 (vue-tsc -b) + 生产打包 (vite build)
+npx vitest run              # 运行 Vitest 单元测试 (或 npm run test:run)
+npx eslint src/             # ESLint 检查 (或 npm run lint)
+npm run format              # 代码格式化 (Prettier)
 ```
 
 ### 3. Go 扫描节点
 ```bash
 cd testnet-client
 go build -o testnet-client ./cmd
-./testnet-client validate --spec ../testnet-registry/tools/nmap-fast-scan/1.0.1.yaml
-./testnet-client test --spec ../testnet-registry/tools/nmap-fast-scan/1.0.1.yaml --mock mock.yaml --verbose
+./testnet-client verify --spec ../testnet-registry/tools/subfinder/1.0.0.yaml --mode offline
+./testnet-client validate --spec execution-spec.yaml
+./testnet-client test --spec execution-spec.yaml --mock mock.yaml --verbose
 ```
 
 ---

@@ -58,7 +58,7 @@ Currently, TestNet Asset Management System supports the following key features:
 ### Installation
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/testnet0/testnet/main/install.sh | bash
+curl -fsSL https://cnb.cool/testnet0/testnet-public/-/git/raw/main/install.sh | bash
 ```
 
 Please refer to: [Installation Guide](https://testnet.shengkai.wang/deploy/overview) for more detailed installation steps and configuration methods.
@@ -71,16 +71,27 @@ Encountered problems during installation or usage? Please check: [FAQ](https://t
 
 ### Developer Quick Start (Developer Onboarding)
 
-#### 1. Start Dependencies (PostgreSQL 16 & Redis 7)
+> **Architecture Note**: The TestNet backend has completed full migration from Java/Spring Boot to **Go (`vnext/`)** (verified in TESTNET-5057 / TESTNET-5110); all new development happens in `vnext/`. The legacy `testnet-server/` Java codebase has been removed; all local development, API endpoints (v1 baseline), MCP (`/mcp/v1`), and WebSocket (`/api/ws`) are served by the Go backend in `vnext/`.
+
+#### 1. Start Database Dependency (PostgreSQL 16+)
 ```bash
 docker compose -f docker/docker-compose-dev.yml up -d
+# First-time schema initialization (if the database is empty)
+psql -h 127.0.0.1 -U root -d testnet -f deploy/testnet-pg.sql
 ```
 
-#### 2. Start Backend (Spring Boot 3.4.3)
+#### 2. Start Backend (Go 1.24+, `vnext/`)
 ```bash
-cd testnet-server
-mvn spring-boot:run
+cd vnext
+TESTNET_HTTP_ADDR=:8081 \
+TESTNET_PG_DSN="postgres://root:root@127.0.0.1:5432/testnet?sslmode=disable" \
+TESTNET_V1_LICENSE_ENABLED=false \
+TESTNET_CLIENT_SECRET=default-client-secret-for-dev-environment-32chars \
+TESTNET_MCP_API_KEY=default-mcp-api-key-for-dev-environment \
+go run ./cmd/testnet
 ```
+
+> Health check: `curl -s http://127.0.0.1:8081/healthz` and `curl -s http://127.0.0.1:8081/readyz`. For containerized deployment of the Go binary, see [`vnext/deploy/README.md`](./vnext/deploy/README.md).
 
 #### 3. Start Frontend (Vue 3.5 & Vite 8)
 ```bash
@@ -89,10 +100,10 @@ npm install
 npm run dev
 ```
 
-#### 4. Start Scan Node (Go 1.21+)
+#### 4. Start Scan Node (Go 1.25+)
 ```bash
 cd testnet-client
-go run ./cmd -server http://localhost:8081 -secret default-client-secret-for-dev-environment-32chars -name MyNode
+go run ./cmd -server http://localhost:8081 -secret default-client-secret-for-dev-environment-32chars -name MyNode --allow-insecure-dev
 ```
 
 ---
@@ -100,11 +111,13 @@ go run ./cmd -server http://localhost:8081 -secret default-client-secret-for-dev
 ## Directory Structure
 ```text
 TestNet/
-├── testnet-server/     # Java backend core service (Spring Boot 3.4, JDK 17)
+├── vnext/              # Go backend core service (Go 1.24+, v1 API / MCP / WebSocket / Orchestration)
 ├── testnet-web/        # Vue 3 frontend management UI (Vite, Naive UI, UnoCSS)
-├── testnet-client/     # Go distributed scan client node (Go 1.21+)
-├── testnet-registry/   # DSL tools and workflows files
-├── deploy/             # Docker Compose deployment, Nginx, init SQL
+├── testnet-client/     # Go distributed scan client node (Go 1.25+)
+├── deploy/             # Deployment layer: testnet.sh / docker-compose.yml / testnet-pg.sql / nginx.conf / certs / version.yml (installer install.sh stays at repo root)
+├── testnet-docs/       # VitePress documentation site (bilingual)
+├── docs/               # Technical design & integration specifications
+├── tests/              # Cross-module API/MCP/Workflow/GUI test suites
 └── scripts/            # Development helper scripts
 ```
 
@@ -112,28 +125,30 @@ TestNet/
 
 ## Common Commands & Testing Instructions
 
-### 1. Backend (Java)
+### 1. Backend (Go, `vnext/`)
 ```bash
-cd testnet-server
-mvn clean package -Dmaven.test.skip=true  # Package (skip tests)
-mvn test                                 # Run all tests and generate coverage report
-mvn test -Dtest=ClassName                # Run single test class using H2
+cd vnext
+go build ./...              # Build all packages and binaries (cmd/testnet)
+go vet ./...                # Static analysis
+go test -count=1 ./...      # Run unit tests (set TESTNET_PG_DSN to include real-PG integration tests)
 ```
 
-### 2. Frontend (Vue 3)
+### 2. Frontend (Vue 3, `testnet-web/`)
 ```bash
 cd testnet-web
-npm run build           # Production build
-npm run test:run        # Run Vitest unit tests
-npm run format          # Code formatting (Prettier)
+npm run build               # Type-check (vue-tsc -b) + production build (vite build)
+npx vitest run              # Run Vitest unit tests (or npm run test:run)
+npx eslint src/             # ESLint check (or npm run lint)
+npm run format              # Code formatting (Prettier)
 ```
 
 ### 3. Go Scan Node
 ```bash
 cd testnet-client
 go build -o testnet-client ./cmd
-./testnet-client validate --spec ../testnet-registry/tools/nmap-fast-scan/1.0.1.yaml
-./testnet-client test --spec ../testnet-registry/tools/nmap-fast-scan/1.0.1.yaml --mock mock.yaml --verbose
+./testnet-client verify --spec ../testnet-registry/tools/subfinder/1.0.0.yaml --mode offline
+./testnet-client validate --spec execution-spec.yaml
+./testnet-client test --spec execution-spec.yaml --mock mock.yaml --verbose
 ```
 
 ---
