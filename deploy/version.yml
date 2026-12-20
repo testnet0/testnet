@@ -6,7 +6,7 @@
 # 修改清单内任何文件后运行: python3 scripts/update_version_md5.py
 version: v3.3.0
 files:
-  - testnet.sh:5962ca188385a13a5077c341b9d10339
+  - testnet.sh:164b6379667ffe5f555a1ab7a17026b9
   - docker-compose.yml:0d65a8c74cff2b3ea128bec8eace6caf
   - testnet-pg.sql:3d00262473c3dcb80ef13854b8083651
   - nginx.conf:195d6e2e79e85a32ad4ff7d3601bd81b

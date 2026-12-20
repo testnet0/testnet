@@ -26,6 +26,11 @@ if [ -f "version.yml" ]; then
 fi
 VERSION_URL=""
 DOWNLOAD_BASE_URL=""
+# CNB 与 GitHub 双 raw 基址: 可由环境变量覆盖, 便于内网镜像 / 离线验证。
+CNB_BASE_URL="${CNB_BASE_URL:-https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy}"
+GITHUB_BASE_URL="${GITHUB_BASE_URL:-https://raw.githubusercontent.com/testnet0/testnet/main/deploy}"
+# 主源失败时的备用源 (由 detect_sources / 手动选源填充)。
+FALLBACK_BASE_URL=""
 SELECTED_REGISTRY_URL="testnet0/"
 OS_TYPE=$(uname)
 
@@ -36,36 +41,106 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 
-# 探测最优下载源和镜像源
-detect_sources() {
-    local CNB_BASE_URL="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy"
-    local GITHUB_BASE_URL="https://raw.githubusercontent.com/testnet0/testnet/main/deploy"
-    
-    echo -e "${CYAN}正在测试网络环境...${NC}"
-    echo -n -e "  - 探测 CNB 国内节点 (cnb.cool) ... "
-    
-    local cnb_status=""
+# 限时探测: 输出 "<状态码> <耗时毫秒>", 供 CNB / GitHub 双源测速择优。
+probe_url_timed() {
+    local url="$1" status elapsed_ms
     if command -v curl >/dev/null 2>&1; then
-        cnb_status=$(curl -o /dev/null -s -w "%{http_code}" --connect-timeout 3 -m 5 "$CNB_BASE_URL/version.yml")
+        local result
+        result=$(curl -o /dev/null -s -w "%{http_code} %{time_total}" --connect-timeout 2 -m 5 "$url") || result="000 5.000"
+        status="${result%% *}"
+        elapsed_ms=$(awk -v t="${result##* }" 'BEGIN{printf "%d", t*1000}')
     elif command -v wget >/dev/null 2>&1; then
-        cnb_status=$(wget --spider --timeout=3 --tries=1 "$CNB_BASE_URL/version.yml" >/dev/null 2>&1 && echo "200" || echo "000")
+        local start end
+        start=$(date +%s%N 2>/dev/null); [ -n "$start" ] || start=0
+        wget --spider --timeout=2 --tries=1 "$url" >/dev/null 2>&1 && status="200" || status="000"
+        end=$(date +%s%N 2>/dev/null); [ -n "$end" ] || end=0
+        if [ "$start" != "0" ] && [ "$end" -ge "$start" ]; then
+            elapsed_ms=$(( (end - start) / 1000000 ))
+        else
+            elapsed_ms=5000
+        fi
+    else
+        status="000"; elapsed_ms=5000
+    fi
+    echo "$status $elapsed_ms"
+}
+
+# 双侧 version.yml 测速择优: 设置 FAST_IS_CNB / FAST_BASE / SLOW_BASE 及可达性/耗时。
+# 双侧可达取更快者; 仅一侧可达取该侧; 均不可达时取较快者, 由下载阶段的回退兜底。
+select_fastest_base() {
+    local cnb_res github_res
+    cnb_res=$(probe_url_timed "$CNB_BASE_URL/version.yml")
+    github_res=$(probe_url_timed "$GITHUB_BASE_URL/version.yml")
+    CNB_STATUS="${cnb_res%% *}"; CNB_MS="${cnb_res##* }"
+    GITHUB_STATUS="${github_res%% *}"; GITHUB_MS="${github_res##* }"
+    case "$CNB_STATUS" in 200|301|302) CNB_REACHABLE=true ;; *) CNB_REACHABLE=false ;; esac
+    case "$GITHUB_STATUS" in 200|301|302) GITHUB_REACHABLE=true ;; *) GITHUB_REACHABLE=false ;; esac
+
+    if $CNB_REACHABLE && $GITHUB_REACHABLE; then
+        if [ "$GITHUB_MS" -lt "$CNB_MS" ]; then
+            FAST_IS_CNB=false; FAST_BASE="$GITHUB_BASE_URL"; SLOW_BASE="$CNB_BASE_URL"
+        else
+            FAST_IS_CNB=true; FAST_BASE="$CNB_BASE_URL"; SLOW_BASE="$GITHUB_BASE_URL"
+        fi
+    elif $CNB_REACHABLE; then
+        FAST_IS_CNB=true; FAST_BASE="$CNB_BASE_URL"; SLOW_BASE="$GITHUB_BASE_URL"
+    elif $GITHUB_REACHABLE; then
+        FAST_IS_CNB=false; FAST_BASE="$GITHUB_BASE_URL"; SLOW_BASE="$CNB_BASE_URL"
+    else
+        if [ "$GITHUB_MS" -lt "$CNB_MS" ]; then
+            FAST_IS_CNB=false; FAST_BASE="$GITHUB_BASE_URL"; SLOW_BASE="$CNB_BASE_URL"
+        else
+            FAST_IS_CNB=true; FAST_BASE="$CNB_BASE_URL"; SLOW_BASE="$GITHUB_BASE_URL"
+        fi
+    fi
+}
+
+# 从主 URL 下载, 失败/内容异常时自动切到回退 URL (两者都传空则直接失败)。
+fetch_file_with_fallback() {
+    local primary="$1" fallback="$2" out="$3" url
+    for url in "$primary" "$fallback"; do
+        [ -n "$url" ] || continue
+        rm -f "$out"
+        if command -v curl >/dev/null 2>&1; then
+            curl -s -L --connect-timeout 5 -m 10 "$url" -o "$out"
+        elif command -v wget >/dev/null 2>&1; then
+            wget -qO "$out" --timeout=5 -t 2 "$url"
+        else
+            return 1
+        fi
+        if [ -s "$out" ] && ! grep -qE '^\{|^<html|^<!DOCTYPE|^404:' "$out"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# 探测最优下载源和镜像源 (自动路径): 按 CNB / GitHub 可达性与耗时择优, 另一侧留作回退。
+detect_sources() {
+    echo -e "${CYAN}正在测试网络环境...${NC}"
+    echo -n -e "  - 探测 CNB / GitHub 下载节点 ... "
+    select_fastest_base
+    if $CNB_REACHABLE && $GITHUB_REACHABLE; then
+        echo -e "${GREEN}双侧可达 (CNB ${CNB_MS}ms / GitHub ${GITHUB_MS}ms)，按耗时择优${NC}"
+    elif $CNB_REACHABLE; then
+        echo -e "${GREEN}CNB 可达 (${CNB_MS}ms)，GitHub 不可达${NC}"
+    elif $GITHUB_REACHABLE; then
+        echo -e "${GREEN}GitHub 可达 (${GITHUB_MS}ms)，CNB 不可达${NC}"
+    else
+        echo -e "${YELLOW}双侧均不可达，将按较快一侧尝试${NC}"
     fi
 
-    if [ "$cnb_status" = "200" ]; then
-        echo -e "${GREEN}连通正常 (HTTP 200)${NC}"
+    # 镜像源与下载源保持一致: CNB raw 配阿里云, GitHub raw 配 DockerHub。
+    if $FAST_IS_CNB; then
         PROBED_CHOICE="2"
         PROBED_DESC="阿里云 (Alibaba Cloud - 中国加速)"
-        DOWNLOAD_BASE_URL="$CNB_BASE_URL"
-        VERSION_URL="$CNB_BASE_URL/version.yml"
-        SELECTED_REGISTRY_URL="registry.cn-hangzhou.aliyuncs.com/testnet0/"
     else
-        echo -e "${YELLOW}连接较慢或不可达${NC}"
         PROBED_CHOICE="1"
         PROBED_DESC="DockerHub (Docker Hub 源)"
-        DOWNLOAD_BASE_URL="$GITHUB_BASE_URL"
-        VERSION_URL="$GITHUB_BASE_URL/version.yml"
-        SELECTED_REGISTRY_URL="testnet0/"
     fi
+    DOWNLOAD_BASE_URL="$FAST_BASE"
+    FALLBACK_BASE_URL="$SLOW_BASE"
+    VERSION_URL="$FAST_BASE/version.yml"
     echo -e "${GREEN}[√] 网络探测完成，推荐使用: ${PROBED_CHOICE}) ${PROBED_DESC}${NC}\n"
 }
 
@@ -76,12 +151,15 @@ fetch_latest_version() {
     if [ -z "$VERSION_URL" ]; then
         detect_sources
     fi
-    
-    if command -v curl >/dev/null 2>&1; then
-        remote_version=$(curl -s -L --connect-timeout 5 -m 10 "$VERSION_URL" | grep -E "^version[:=]" | sed -E 's/^version[:=][[:space:]]*//' | tr -d '\r')
-    elif command -v wget >/dev/null 2>&1; then
-        remote_version=$(wget -qO- --timeout=5 -t 2 "$VERSION_URL" | grep -E "^version[:=]" | sed -E 's/^version[:=][[:space:]]*//' | tr -d '\r')
+
+    local fallback_version_url=""
+    [ -n "$FALLBACK_BASE_URL" ] && fallback_version_url="$FALLBACK_BASE_URL/version.yml"
+    local tmp_ver
+    tmp_ver=$(mktemp)
+    if fetch_file_with_fallback "$VERSION_URL" "$fallback_version_url" "$tmp_ver"; then
+        remote_version=$(grep -E "^version[:=]" "$tmp_ver" | sed -E 's/^version[:=][[:space:]]*//' | tr -d '\r')
     fi
+    rm -f "$tmp_ver"
 
     if [ -n "$remote_version" ]; then
         VERSION="$remote_version"
@@ -174,15 +252,11 @@ parse_files_to_sync() {
 sync_latest_files() {
     echo -e "${CYAN}正在检查配置文件与管理脚本更新...${NC}"
     local tmp_version_file="version.yml.tmp"
-    
-    if command -v curl >/dev/null 2>&1; then
-        curl -s -L --connect-timeout 5 -m 10 "$VERSION_URL" -o "$tmp_version_file"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$tmp_version_file" --timeout=5 -t 2 "$VERSION_URL"
-    fi
+    local fallback_version_url=""
+    [ -n "$FALLBACK_BASE_URL" ] && fallback_version_url="$FALLBACK_BASE_URL/version.yml"
 
-    if [ ! -f "$tmp_version_file" ] || grep -qE "^\{|^<html>" "$tmp_version_file"; then
-        echo -e "${YELLOW}警告: 无法获取远程版本清单，跳过配置文件同步。${NC}"
+    if ! fetch_file_with_fallback "$VERSION_URL" "$fallback_version_url" "$tmp_version_file"; then
+        echo -e "${YELLOW}警告: 主源与回退源均无法获取远程版本清单，跳过配置文件同步。${NC}"
         rm -f "$tmp_version_file"
         return 0
     fi
@@ -256,11 +330,11 @@ sync_latest_files() {
         fi
 
         echo -n -e "  正在拉取 $file ... "
+        local fallback_file_url=""
+        [ -n "$FALLBACK_BASE_URL" ] && fallback_file_url="$FALLBACK_BASE_URL/$file"
         local download_success=false
-        if command -v curl >/dev/null 2>&1; then
-            curl -s -L --connect-timeout 5 -m 10 "$DOWNLOAD_BASE_URL/$file" -o "${file}.tmp" && download_success=true
-        elif command -v wget >/dev/null 2>&1; then
-            wget -qO "${file}.tmp" --timeout=5 -t 2 "$DOWNLOAD_BASE_URL/$file" && download_success=true
+        if fetch_file_with_fallback "$DOWNLOAD_BASE_URL/$file" "$fallback_file_url" "${file}.tmp"; then
+            download_success=true
         fi
 
         if [ "$download_success" = "true" ] && [ -f "${file}.tmp" ] && ! grep -qE "^\{|^<html>" "${file}.tmp"; then
@@ -790,16 +864,20 @@ case "$1" in
             echo -e "${GREEN}[√] 非交互环境，已自动采用推荐源: ${registry_choice}) ${default_desc}${NC}"
         fi
         
+        # 手动选源不回归: 2=CNB raw + 阿里云, 其它=GitHub raw + DockerHub;
+        # 同时记录另一侧为回退源, 单源失败时由 fetch_file_with_fallback 自动切换。
         case "$registry_choice" in
             2)
                 SELECTED_REGISTRY_URL="registry.cn-hangzhou.aliyuncs.com/testnet0/"
-                DOWNLOAD_BASE_URL="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy"
-                VERSION_URL="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy/version.yml"
+                DOWNLOAD_BASE_URL="$CNB_BASE_URL"
+                VERSION_URL="$CNB_BASE_URL/version.yml"
+                FALLBACK_BASE_URL="$GITHUB_BASE_URL"
                 ;;
             *)
                 SELECTED_REGISTRY_URL="testnet0/"
-                DOWNLOAD_BASE_URL="https://raw.githubusercontent.com/testnet0/testnet/main/deploy"
-                VERSION_URL="https://raw.githubusercontent.com/testnet0/testnet/main/deploy/version.yml"
+                DOWNLOAD_BASE_URL="$GITHUB_BASE_URL"
+                VERSION_URL="$GITHUB_BASE_URL/version.yml"
+                FALLBACK_BASE_URL="$CNB_BASE_URL"
                 ;;
         esac
 

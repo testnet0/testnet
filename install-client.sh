@@ -49,8 +49,20 @@ SAFE_INSTALL_ROOTS=("/opt/testnet" "${HOME}" "/var/lib/testnet" "/usr/local/lib/
 FORBIDDEN_INSTALL_DIRS=("/" "/bin" "/boot" "/dev" "/etc" "/home" "/lib" "/lib32" "/lib64" \
     "/opt" "/proc" "/root" "/run" "/sbin" "/sys" "/srv" "/tmp" "/usr" "/var")
 
-CNB_RELEASE_BASE="https://cnb.cool/testnet0/testnet-public/-/releases/download"
-GITHUB_RELEASE_BASE="https://github.com/testnet0/testnet/releases/download"
+# 双分发源: 均可通过环境变量覆盖, 便于内网镜像 / 离线验证。
+CNB_RELEASE_BASE="${CNB_RELEASE_BASE:-https://cnb.cool/testnet0/testnet-public/-/releases/download}"
+GITHUB_RELEASE_BASE="${GITHUB_RELEASE_BASE:-https://github.com/testnet0/testnet/releases/download}"
+CNB_RAW_BASE="${CNB_RAW_BASE:-https://cnb.cool/testnet0/testnet-public/-/git/raw/main}"
+GITHUB_RAW_BASE="${GITHUB_RAW_BASE:-https://raw.githubusercontent.com/testnet0/testnet/main}"
+# 由 resolve_version_and_source 探测填充: raw 与 release 各自一对主源/回退源。
+RAW_PRIMARY=""
+RAW_FALLBACK=""
+REL_PRIMARY=""
+REL_FALLBACK=""
+DOWNLOAD_URL=""
+DOWNLOAD_FALLBACK_URL=""
+SELECTED_PRIMARY=""
+SELECTED_FALLBACK=""
 
 # ─── 帮助 ────────────────────────────────────────────────────────────────────
 usage() {
@@ -114,15 +126,73 @@ fetch_url() {
     fi
 }
 
-probe_status() {
-    local url="$1"
+# 限时探测: 输出 "<状态码> <耗时毫秒>", 供 CNB / GitHub 双源测速择优。
+probe_url_timed() {
+    local url="$1" status elapsed_ms
     if command -v curl >/dev/null 2>&1; then
-        curl -o /dev/null -s -w "%{http_code}" --connect-timeout 3 -m 5 "$url" 2>/dev/null || echo "000"
+        local result
+        result=$(curl -o /dev/null -s -w "%{http_code} %{time_total}" --connect-timeout 2 -m 5 "$url" 2>/dev/null) || result="000 5.000"
+        status="${result%% *}"
+        elapsed_ms=$(awk -v t="${result##* }" 'BEGIN{printf "%d", t*1000}')
     elif command -v wget >/dev/null 2>&1; then
-        wget --spider --timeout=3 --tries=1 "$url" >/dev/null 2>&1 && echo "200" || echo "000"
+        local start end
+        start=$(date +%s%N 2>/dev/null); [ -n "$start" ] || start=0
+        wget --spider --timeout=2 --tries=1 "$url" >/dev/null 2>&1 && status="200" || status="000"
+        end=$(date +%s%N 2>/dev/null); [ -n "$end" ] || end=0
+        if [ "$start" != "0" ] && [ "$end" -ge "$start" ]; then
+            elapsed_ms=$(( (end - start) / 1000000 ))
+        else
+            elapsed_ms=5000
+        fi
     else
-        echo "000"
+        status="000"; elapsed_ms=5000
     fi
+    echo "$status $elapsed_ms"
+}
+
+# 对两个候选 URL 限时测速, 结果写入 SELECTED_PRIMARY / SELECTED_FALLBACK。
+# 双侧可达时取耗时更短者为主; 仅一侧可达时取该侧; 均不可达时仍取较快者并保留另一侧回退。
+select_fastest() {
+    local url_a="$1" url_b="$2"
+    local res_a res_b code_a code_b ms_a ms_b ok_a=false ok_b=false
+    res_a=$(probe_url_timed "$url_a")
+    res_b=$(probe_url_timed "$url_b")
+    code_a="${res_a%% *}"; ms_a="${res_a##* }"
+    code_b="${res_b%% *}"; ms_b="${res_b##* }"
+    case "$code_a" in 200|301|302) ok_a=true ;; esac
+    case "$code_b" in 200|301|302) ok_b=true ;; esac
+    if $ok_a && $ok_b; then
+        if [ "$ms_b" -lt "$ms_a" ]; then
+            SELECTED_PRIMARY="$url_b"; SELECTED_FALLBACK="$url_a"
+        else
+            SELECTED_PRIMARY="$url_a"; SELECTED_FALLBACK="$url_b"
+        fi
+    elif $ok_a; then
+        SELECTED_PRIMARY="$url_a"; SELECTED_FALLBACK="$url_b"
+    elif $ok_b; then
+        SELECTED_PRIMARY="$url_b"; SELECTED_FALLBACK="$url_a"
+    else
+        if [ "$ms_b" -lt "$ms_a" ]; then
+            SELECTED_PRIMARY="$url_b"; SELECTED_FALLBACK="$url_a"
+        else
+            SELECTED_PRIMARY="$url_a"; SELECTED_FALLBACK="$url_b"
+        fi
+    fi
+}
+
+# 依次从主源 / 回退源下载同一个 URL 内容, 任一成功即返回 0。
+fetch_url_fallback() {
+    local primary="$1" fallback="$2" out="$3"
+    local url
+    for url in "$primary" "$fallback"; do
+        [ -n "$url" ] || continue
+        rm -f "$out"
+        # grep -I: 二进制(压缩包)按"无匹配"处理, 只拦截文本错误页; 否则 tar.gz 会被误判为异常内容。
+        if fetch_url "$url" "$out" 2>/dev/null && [ -s "$out" ] && ! grep -IqE '^\{|^<html|^<!DOCTYPE|^404:' "$out"; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 can_sudo() {
@@ -385,12 +455,19 @@ check_system() {
 resolve_version_and_source() {
     echo -e "${CYAN}[2/5] 解析客户端版本与下载镜像源...${NC}"
 
+    # raw 源对供版本查询与脚本自固化共用, 双侧测速择优; 记录的是基址(不带 /deploy/version.yml)。
+    select_fastest "${CNB_RAW_BASE}/deploy/version.yml" "${GITHUB_RAW_BASE}/deploy/version.yml"
+    if [[ "$SELECTED_PRIMARY" == "${CNB_RAW_BASE}"* ]]; then
+        RAW_PRIMARY="$CNB_RAW_BASE"; RAW_FALLBACK="$GITHUB_RAW_BASE"
+    else
+        RAW_PRIMARY="$GITHUB_RAW_BASE"; RAW_FALLBACK="$CNB_RAW_BASE"
+    fi
+
     if [[ "$VERSION" == "latest" ]]; then
         echo -n "  - 查询最新 Release 版本 ... "
-        local version_url="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy/version.yml"
         local tmp_ver
         tmp_ver=$(mktemp)
-        if fetch_url "$version_url" "$tmp_ver" 2>/dev/null && [[ -s "$tmp_ver" ]]; then
+        if fetch_url_fallback "${RAW_PRIMARY}/deploy/version.yml" "${RAW_FALLBACK}/deploy/version.yml" "$tmp_ver"; then
             local parsed
             parsed=$(grep -E "^version[:=]" "$tmp_ver" | sed -E 's/^version[:=][[:space:]]*//' | tr -d '\r' || true)
             if [[ -n "$parsed" ]]; then VERSION="$parsed"; fi
@@ -404,21 +481,24 @@ resolve_version_and_source() {
 
     TARBALL_NAME="testnet-client-linux-${ARCH_NAME}.tar.gz"
 
-    echo -n "  - 探测国内 CNB 下载镜像 ... "
-    local cnb_url="${CNB_RELEASE_BASE}/${VERSION}/${TARBALL_NAME}"
-    local cnb_status
-    cnb_status=$(probe_status "$cnb_url")
-
-    if [[ "$cnb_status" == "200" || "$cnb_status" == "302" || "$cnb_status" == "301" ]]; then
-        DOWNLOAD_URL="$cnb_url"
-        echo -e "${GREEN}可用 (CNB 加速源)${NC}"
+    # release 源对独立测速: 更快且可达的 Release 包地址为主, 另一侧回退。
+    echo -n "  - 探测最快下载镜像 ... "
+    select_fastest "${CNB_RELEASE_BASE}/${VERSION}/${TARBALL_NAME}" "${GITHUB_RELEASE_BASE}/${VERSION}/${TARBALL_NAME}"
+    REL_PRIMARY="$SELECTED_PRIMARY"
+    REL_FALLBACK="$SELECTED_FALLBACK"
+    DOWNLOAD_URL="$REL_PRIMARY"
+    DOWNLOAD_FALLBACK_URL="$REL_FALLBACK"
+    if [[ "$DOWNLOAD_URL" == "$CNB_RELEASE_BASE"* ]]; then
+        echo -e "${GREEN}可用 (CNB 加速源优先)${NC}"
     else
-        DOWNLOAD_URL="${GITHUB_RELEASE_BASE}/${VERSION}/${TARBALL_NAME}"
-        echo -e "${YELLOW}连接受限，切换至 GitHub Releases${NC}"
+        echo -e "${GREEN}可用 (GitHub Releases 优先)${NC}"
     fi
 
     echo -e "  ${GREEN}✓${NC} 目标版本: ${BOLD}${VERSION}${NC} (${ARCH_NAME})"
     echo -e "  ${GREEN}✓${NC} 下载地址: ${DOWNLOAD_URL}"
+    if [[ -n "$DOWNLOAD_FALLBACK_URL" && "$DOWNLOAD_FALLBACK_URL" != "$DOWNLOAD_URL" ]]; then
+        echo -e "  ${YELLOW}↳${NC} 回退地址: ${DOWNLOAD_FALLBACK_URL}"
+    fi
 }
 
 # ─── 3. 下载并解压 ───────────────────────────────────────────────────────────
@@ -431,9 +511,9 @@ download_and_extract() {
 
     local tarball="${tmp_dir}/${TARBALL_NAME}"
     echo -n "  - 正在下载 ${TARBALL_NAME} ... "
-    if ! fetch_url "$DOWNLOAD_URL" "$tarball"; then
+    if ! fetch_url_fallback "$DOWNLOAD_URL" "$DOWNLOAD_FALLBACK_URL" "$tarball"; then
         echo -e "${RED}失败${NC}"
-        echo -e "${RED}错误: 无法下载客户端包，请检查网络或手动下载: ${DOWNLOAD_URL}${NC}"
+        echo -e "${RED}错误: 无法下载客户端包 (主源与回退源均失败)，请检查网络或手动下载: ${DOWNLOAD_URL}${NC}"
         exit 1
     fi
     echo -e "${GREEN}成功${NC}"
@@ -470,14 +550,16 @@ download_and_extract() {
 # ─── 固化脚本自身并创建全局快捷命令 ──────────────────────────────────────────
 persist_script_and_symlinks() {
     local target_script="${INSTALL_DIR}/install-client.sh"
-    local raw_script_url="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/install-client.sh"
+    # 与版本查询共用已测速的 raw 源对: 主源失败时自动回退到 GitHub/CNB 另一侧。
+    local raw_script_url="${RAW_PRIMARY:-${CNB_RAW_BASE}}/install-client.sh"
+    local raw_script_fallback="${RAW_FALLBACK:-${GITHUB_RAW_BASE}}/install-client.sh"
 
     # 如果当前脚本是一个实际存在的普通磁盘文件，直接拷贝
     if [[ -f "$0" && ! "$0" =~ ^/dev/fd && ! "$0" =~ ^/proc/ ]]; then
         cp -f "$0" "$target_script" 2>/dev/null || true
     else
-        # 否则通过 curl/wget 将自身下载落盘保存
-        fetch_url "$raw_script_url" "$target_script" 2>/dev/null || true
+        # 否则从主源/回退源下载自身落盘保存
+        fetch_url_fallback "$raw_script_url" "$raw_script_fallback" "$target_script" || true
     fi
 
     if [[ -f "$target_script" ]]; then
@@ -793,8 +875,8 @@ cmd_update() {
     trap "rm -rf '$tmp_dir'" EXIT
 
     local tarball="${tmp_dir}/${TARBALL_NAME}"
-    if ! fetch_url "$DOWNLOAD_URL" "$tarball"; then
-        echo -e "${RED}下载新版本失败${NC}"; exit 1
+    if ! fetch_url_fallback "$DOWNLOAD_URL" "$DOWNLOAD_FALLBACK_URL" "$tarball"; then
+        echo -e "${RED}下载新版本失败 (主源与回退源均不可用)${NC}"; exit 1
     fi
 
     # 完整性预检: 与全新安装路径同等严格。损坏包绝不进入换装流程,
