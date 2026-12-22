@@ -10,7 +10,7 @@ SELF_PATH="$(readlink -f "$0")" || exit 1
 cd "$(dirname "$SELF_PATH")" || exit 1
 
 # 版本号: 优先从同目录 version.yml 读取 (与部署清单保持一致), 读不到再回退默认值
-DEFAULT_VERSION="v3.3.0"
+DEFAULT_VERSION="v3.3.1"
 VERSION="$DEFAULT_VERSION"
 if [ -f "version.yml" ]; then
     local_version=$(grep -E "^version[:=]" version.yml | sed -E 's/^version[:=][[:space:]]*//' | tr -d '\r')

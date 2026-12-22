@@ -279,7 +279,7 @@ resolve_version_and_source() {
             if [[ -n "$parsed" ]]; then VERSION="$parsed"; fi
         fi
         rm -f "$tmp_ver"
-        if [[ "$VERSION" == "latest" ]]; then VERSION="v3.3.0"; fi
+        if [[ "$VERSION" == "latest" ]]; then VERSION="v3.3.1"; fi
         echo -e "${GREEN}${VERSION}${NC}"
     fi
 

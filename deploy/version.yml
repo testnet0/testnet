@@ -4,14 +4,14 @@
 #   - 根目录另有兼容版 version.yml (仅含 version 字段), 供旧版 v3.0.4 实例的版本检测使用;
 #   - install.sh / install-client.sh 为安装入口, 留在仓库根目录, 不在本清单内。
 # 修改清单内任何文件后运行: python3 scripts/update_version_md5.py
-version: v3.3.0
+version: v3.3.1
 files:
-  - testnet.sh:985706a63cf4de9e10b5bf7850de1c94
+  - testnet.sh:e12da445030797c778aef9756ed29eee
   - docker-compose.yml:67c68979c94c70c2347b497634ce0095
   - testnet-pg.sql:1e23fb8344908460809d97a54d03378e
   - nginx.conf:dad8cf78989146602a6fca44a8afa28c
   - gen-certs.sh:a3cf604888ccab95f483ce8df99cb264
   - certs/server.crt:6464927556bf29b12098fa9b71dd2285
   - certs/server.key:9ea015174189a661ebbf4bb3da6b91f3
-  - testnet.ps1:637c8f004d3006e6cf218b1ddab5ff6c
+  - testnet.ps1:645644a645cda4cd85e17d51a90e62d4
   - version.yml
