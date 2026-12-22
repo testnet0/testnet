@@ -5,7 +5,7 @@ description: Notification center configuration and management
 
 # Notification Center
 
-TestNet provides seven notification channels: in-app notifications, email, Webhook, Telegram, DingTalk, Feishu (Lark), and WeCom (Enterprise WeChat), helping you stay informed about task execution status and system events.
+TestNet provides six notification channels: in-app notifications, email, Webhook, Telegram, DingTalk, and Feishu (Lark), helping you stay informed about task execution status and system events.
 
 ## In-App Notifications
 
@@ -32,9 +32,6 @@ Click the 🔔 bell icon in the top navigation bar:
 | ✅ **Workflow Completed** | `WORKFLOW_COMPLETED` | Workflow run completed successfully |
 | ❌ **Test Failed** | `TEST_FAILED` | Test case execution failure |
 | ✅ **Test Completed** | `TEST_COMPLETED` | Test case execution completed |
-| ✅ **Retest Completed** | `RETEST_COMPLETED` | Vulnerability retest execution completed |
-| ✅ **Retest Confirmed Fixed** | `RETEST_FIXED` | Retest confirms the vulnerability has been fixed |
-| 🔴 **Retest Confirmed Reproducible** | `RETEST_REPRODUCED` | Retest confirms the vulnerability is still reproducible |
 
 ### System Alerts (Real-time WebSocket Push)
 
@@ -100,14 +97,13 @@ https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=YOUR_KEY
 
 :::
 
-### Configure Telegram / DingTalk / Feishu / WeCom Notifications
+### Configure Telegram / DingTalk / Feishu Notifications
 
 In addition to generic Webhooks, TestNet provides first-class integrations for enterprise IM and messaging platforms:
 
 - **DingTalk**: Enter the DingTalk custom robot Webhook URL. If signature verification is enabled on the robot, provide the signing Secret (starts with `SEC`). Optionally specify comma-separated mobile numbers (`@Mobile Numbers`) to mention specific team members.
 - **Feishu (Lark)**: Enter the Feishu custom robot Webhook URL. If signature verification is enabled on the robot, provide the signing Secret.
 - **Telegram**: Provide the Telegram Bot Token (e.g., `123456:ABC-DEF1234...`) and the target Chat ID (numeric; groups and supergroups include a leading minus sign, e.g., `-1001234567890`). Multiple Chat IDs can be separated by commas.
-- **WeCom (Enterprise WeChat)**: Enter the group robot Webhook URL (`https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...`). A global default can also be set via the system-level `notification.wecom.webhookUrl` configuration.
 
 The available channel list is loaded dynamically by the notification rule form via `GET /api/v1/notifications/channels` (falling back to a static catalog if unavailable).
 

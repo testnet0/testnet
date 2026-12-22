@@ -83,7 +83,7 @@ docker run -d ...  # 使用原来的启动命令
 | **配置文件** | `.env` | 🔴 必须备份 |
 | **授权文件** | `license/server/` | 🔴 必须备份 |
 | **SSL 证书** | `certs/` | 🟡 建议备份 |
-| **上传文件** | Docker 卷 `serveruploads`（容器内 `/app/uploads`） | 🟡 建议备份 |
+| **上传文件** | `testnet-server/uploads/` | 🟡 建议备份 |
 
 ### 备份数据库
 

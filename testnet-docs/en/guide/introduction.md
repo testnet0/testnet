@@ -88,13 +88,13 @@ Create automated scan workflows via a **declarative code editor with validation 
            │ HTTPS / WebSocket
 ┌──────────▼──────────┐
 │   Backend API           │
-│   Go (vnext)          │ :8081
-└────┬───────────┬────┘
-     │           │
-┌────▼──────┐ ┌──▼────────────┐
-│PostgreSQL │ │ Go Scan Nodes │
-│   16+     │ │  (Multi-node) │
-└───────────┘ └───────────────┘
+│   Spring Boot 3.4     │ :8081
+└──┬──────┬──────┬────┘
+   │      │      │
+┌──────┐ ┌─▼──┐ ┌─▼──────────┐
+│  PG  │ │Redis│ │ Go Scan Nodes │
+│  16  │ │  7  │ │  (Multi-node) │
+└──────┘ └─────┘ └──────────────┘
 ```
 
 ## Use Cases

@@ -37,7 +37,7 @@ features:
     details: HTTP 流量单步中继留痕、响应差分对比与 HAR 1.2 导出。
   - icon: 🤖
     title: AI Agent 原生
-    details: 11 个 MCP 核心门面工具，Claude Code / Cursor / Windsurf 一键接入，AI 驱动自动化渗透。
+    details: 12 个 MCP 核心门面工具，Claude Code / Cursor / Windsurf 一键接入，AI 驱动自动化渗透。
   - icon: 📊
     title: 资产图谱
     details: 关系图谱与攻击链路两种视图，跨资产类型关联关系与风险暴露面一目了然。

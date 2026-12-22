@@ -9,45 +9,22 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m'
 
-# 双分发源: 均可由环境变量覆盖, 便于内网镜像 / 离线验证; 未覆盖时使用公开默认值。
-CNB_BASE_URL="${CNB_BASE_URL:-https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy}"
-GITHUB_BASE_URL="${GITHUB_BASE_URL:-https://raw.githubusercontent.com/testnet0/testnet/main/deploy}"
-# 由 detect_download_source 填充: 更快且可达的一侧为主源, 另一侧为回退源。
-PRIMARY_SOURCE=""
-FALLBACK_SOURCE=""
+CNB_BASE_URL="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy"
+GITHUB_BASE_URL="https://raw.githubusercontent.com/testnet0/testnet/main/deploy"
 
-# 统一 HTTP 探测辅助: 输出 "<状态码> <耗时毫秒>" (探测失败输出 "000 5000")
-# 同时判定可达性与响应耗时, 供双源择优比较; 兼容 curl / wget 双环境。
-probe_url_timed() {
-    local url="$1" status elapsed_ms
+# 统一 HTTP 探测辅助: 输出目标 URL 的 HTTP 状态码 (探测失败输出 000)
+# 兼容 curl / wget 双环境, 两者都不存在时明确报错退出
+probe_url_status() {
+    local url="$1" status
     if command -v curl >/dev/null 2>&1; then
-        local result
-        result=$(curl -o /dev/null -s -w "%{http_code} %{time_total}" --connect-timeout 2 -m 5 "$url") || result="000 5.000"
-        status="${result%% *}"
-        elapsed_ms=$(awk -v t="${result##* }" 'BEGIN{printf "%d", t*1000}')
+        status=$(curl -o /dev/null -s -w "%{http_code}" --connect-timeout 2 "$url") || status="000"
     elif command -v wget >/dev/null 2>&1; then
-        local start end
-        start=$(date +%s%N 2>/dev/null); [ -n "$start" ] || start=0
         wget --spider --timeout=2 --tries=1 "$url" >/dev/null 2>&1 && status="200" || status="000"
-        end=$(date +%s%N 2>/dev/null); [ -n "$end" ] || end=0
-        if [ "$start" != "0" ] && [ "$end" -ge "$start" ]; then
-            elapsed_ms=$(( (end - start) / 1000000 ))
-        else
-            elapsed_ms=5000
-        fi
     else
         echo -e "${RED}Error: 系统缺少 curl 与 wget，请先安装其中之一 (如: apt-get install -y curl 或 yum install -y curl) 后重试。${NC}" >&2
         exit 1
     fi
-    echo "$status $elapsed_ms"
-}
-
-# 状态码是否可正常下载 (200 / 301 / 302 均视为可用, 后者为 CDN 跳转)
-status_usable() {
-    case "$1" in
-        200|301|302) return 0 ;;
-        *) return 1 ;;
-    esac
+    echo "$status"
 }
 
 # 统一下载辅助: 将 URL 内容保存到指定文件
@@ -64,32 +41,6 @@ fetch_url() {
     fi
 }
 
-# 从主源下载相对路径, 失败(非 200/超时/内容异常/MD5 不符)时自动切换回退源重试。
-# 用法: fetch_with_fallback <相对路径> <输出文件> [期望MD5]
-# 一旦回退源成功即将其提升为主源, 后续文件不再重复碰失败的一侧。
-fetch_with_fallback() {
-    local rel="$1" output="$2" expected_md5="${3:-}"
-    local primary="$PRIMARY_SOURCE" fallback="$FALLBACK_SOURCE" src actual_md5
-    for src in "$primary" "$fallback"; do
-        [ -n "$src" ] || continue
-        rm -f "$output"
-        fetch_url "$src/$rel" "$output" || true
-        [ -s "$output" ] || continue
-        grep -qE '^\{|^<html|^<!DOCTYPE|^404:' "$output" && continue
-        if [ -n "$expected_md5" ]; then
-            actual_md5=$(md5sum "$output" 2>/dev/null | cut -d' ' -f1)
-            [ "$actual_md5" = "$expected_md5" ] || continue
-        fi
-        if [ "$src" = "$fallback" ] && [ "$src" != "$primary" ]; then
-            PRIMARY_SOURCE="$fallback"
-            FALLBACK_SOURCE="$primary"
-            echo -e "  ${YELLOW}[回退] 主源不可用，后续文件改从备用源下载${NC}"
-        fi
-        return 0
-    done
-    return 1
-}
-
 # 打印 Header
 print_header() {
     echo -e "${CYAN}"
@@ -104,41 +55,17 @@ print_header() {
     echo -e "                 TestNet 一键安装工具${NC}\n"
 }
 
-# 限时探测双侧 version.yml: 以 HTTP 200 响应耗时择优, 另一侧留作回退。
-# 仅一侧可达时直接选它; 两侧均不可达时选耗时较短的一侧并照常尝试(由下载阶段回退)。
+# 静默探测最快下载源
 detect_download_source() {
     echo -e "${CYAN}[1/3] 正在检测最快下载节点...${NC}"
-    local cnb_res github_res cnb_status github_status cnb_ms github_ms cnb_ok github_ok
-    cnb_res=$(probe_url_timed "$CNB_BASE_URL/version.yml")
-    github_res=$(probe_url_timed "$GITHUB_BASE_URL/version.yml")
-    cnb_status="${cnb_res%% *}"; cnb_ms="${cnb_res##* }"
-    github_status="${github_res%% *}"; github_ms="${github_res##* }"
-    status_usable "$cnb_status" && cnb_ok=true || cnb_ok=false
-    status_usable "$github_status" && github_ok=true || github_ok=false
-
-    if $cnb_ok && $github_ok; then
-        if [ "$github_ms" -lt "$cnb_ms" ]; then
-            PRIMARY_SOURCE="$GITHUB_BASE_URL"; FALLBACK_SOURCE="$CNB_BASE_URL"
-        else
-            PRIMARY_SOURCE="$CNB_BASE_URL"; FALLBACK_SOURCE="$GITHUB_BASE_URL"
-        fi
-    elif $cnb_ok; then
-        PRIMARY_SOURCE="$CNB_BASE_URL"; FALLBACK_SOURCE="$GITHUB_BASE_URL"
-    elif $github_ok; then
-        PRIMARY_SOURCE="$GITHUB_BASE_URL"; FALLBACK_SOURCE="$CNB_BASE_URL"
+    local cnb_status
+    cnb_status=$(probe_url_status "$CNB_BASE_URL/version.yml")
+    if [ "$cnb_status" = "200" ]; then
+        SELECTED_SOURCE="$CNB_BASE_URL"
+        echo -e "${GREEN}[√] 已选择国内下载节点 (CNB)${NC}"
     else
-        if [ "$github_ms" -lt "$cnb_ms" ]; then
-            PRIMARY_SOURCE="$GITHUB_BASE_URL"; FALLBACK_SOURCE="$CNB_BASE_URL"
-        else
-            PRIMARY_SOURCE="$CNB_BASE_URL"; FALLBACK_SOURCE="$GITHUB_BASE_URL"
-        fi
-    fi
-
-    SELECTED_SOURCE="$PRIMARY_SOURCE"
-    if [ "$PRIMARY_SOURCE" = "$CNB_BASE_URL" ]; then
-        echo -e "${GREEN}[√] 已选择国内下载节点 (CNB)，备用: GitHub${NC}"
-    else
-        echo -e "${GREEN}[√] 已选择国际下载节点 (GitHub)，备用: CNB${NC}"
+        SELECTED_SOURCE="$GITHUB_BASE_URL"
+        echo -e "${GREEN}[√] 已选择国际下载节点 (GitHub)${NC}"
     fi
 }
 
@@ -148,10 +75,9 @@ check_docker() {
     if ! command -v docker >/dev/null 2>&1; then
         echo -e "${YELLOW}未检测到 Docker，准备自动安装...${NC}"
         if command -v curl >/dev/null 2>&1; then
-            # 网络调用强制带超时: 下载源挂起会令安装脚本永久阻塞 (超时类缺陷扩散)
-            curl -fsSL --connect-timeout 5 -m 60 https://get.docker.com | bash -s docker
+            curl -fsSL https://get.docker.com | bash -s docker
         elif command -v wget >/dev/null 2>&1; then
-            wget -qO- --timeout=60 -t 2 https://get.docker.com | bash -s docker
+            wget -qO- https://get.docker.com | bash -s docker
         else
             echo -e "${RED}Error: 系统缺少 curl 与 wget，无法自动安装 Docker，请先安装其中之一后重试。${NC}"
             exit 1
@@ -172,8 +98,9 @@ download_resources() {
     mkdir -p testnet-deploy && cd testnet-deploy
 
     echo -n -e "  - 拉取版本清单 (version.yml) ... "
-    if ! fetch_with_fallback "version.yml" "version.yml"; then
-        echo -e "${RED}失败 (CNB 与 GitHub 均不可达)${NC}"
+    fetch_url "$SELECTED_SOURCE/version.yml" "version.yml"
+    if [ $? -ne 0 ] || grep -qE "^\{|^<html>" "version.yml"; then
+        echo -e "${RED}失败 (远程文件不可达)${NC}"
         exit 1
     fi
     echo -e "${GREEN}成功${NC}"
@@ -197,10 +124,16 @@ download_resources() {
         fi
 
         echo -n -e "  - 拉取 $file ... "
-        # 主源失败或 MD5 不符时由 fetch_with_fallback 自动切到备用源重试。
-        # 清单自带的 MD5 在脚本执行前生效, 只能防传输损坏/截断, 不能对抗同源劫持。
-        if ! fetch_with_fallback "$file" "$file" "$expected_md5"; then
-            echo -e "${RED}失败 (双源均不可用或 MD5 校验不一致)${NC}"
+        fetch_url "$SELECTED_SOURCE/$file" "$file"
+        if [ $? -ne 0 ] || [ ! -s "$file" ] || grep -qE "^\{|^<html>" "$file"; then
+            echo -e "${RED}失败${NC}"
+            exit 1
+        fi
+        # 完整性校验: 清单自带的 MD5 必须在脚本执行前生效。
+        # 注意该清单与文件同源下载, 只能防传输损坏/截断, 不能对抗同源劫持 (签名校验见 SECURITY.md)
+        local actual_md5=$(md5sum "$file" 2>/dev/null | cut -d' ' -f1)
+        if [ -z "$actual_md5" ] || [ "$actual_md5" != "$expected_md5" ]; then
+            echo -e "${RED}失败 (MD5 校验不一致: 期望 ${expected_md5}, 实际 ${actual_md5})${NC}"
             exit 1
         fi
         # shell 脚本必须以 #! 开头, 拒绝将 404 文案等非脚本内容当命令执行

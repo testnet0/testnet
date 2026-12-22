@@ -13,7 +13,7 @@ Depending on the volume of network assets and concurrent scanning tasks, we reco
 
 | Role | Minimum (Small Teams) | Recommended (Production / 10k+ Assets) | Large Clusters (Large Enterprise) |
 | :--- | :--- | :--- | :--- |
-| **Server Master Node** *(server + web + PostgreSQL)* | **2 Core CPU** / **4 GB RAM**<br>50 GB SSD storage | **4 Core CPU** / **8 GB RAM**<br>100 GB SSD storage | **8 Core+ CPU** / **16 GB+ RAM**<br>500 GB+ NVMe SSD storage |
+| **Server Master Node** *(server + web + db + redis)* | **2 Core CPU** / **4 GB RAM**<br>50 GB SSD storage | **4 Core CPU** / **8 GB RAM**<br>100 GB SSD storage | **8 Core+ CPU** / **16 GB+ RAM**<br>500 GB+ NVMe SSD storage |
 | **Scanning Probe Node** *(client container / process)* | **1 Core CPU** / **2 GB RAM**<br>20 GB free disk | **2 Core CPU** / **4 GB RAM**<br>50 GB free disk | Horizontally scaled across multiple dedicated hosts |
 
 ### 2. Software Dependencies
@@ -78,13 +78,12 @@ The platform works out of the box, but deployments facing production or office n
 | 4 | **Node tool whitelists** | Scope the executable tools per node for workload separation and mis-dispatch protection |
 | 5 | **Disable self-upgrade (optional)** | In change-managed environments set `upgrade.enabled: false` and upgrade manually after approval |
 | 6 | **Admin password** | Change the initial password right after install; if lost, `./testnet.sh reset-password` then change it again |
-| 7 | **License activation** | Production must activate the server license (Go backend `vnext`: `TESTNET_V1_LICENSE_ENABLED=true`; legacy Java backend: mount `TESTNET_LICENSE_FILE`); mount `/etc/machine-id` for a stable machine fingerprint |
-| 8 | **CORS allowlist** | Tighten `CORS_ALLOWED_ORIGINS` / `TESTNET_ALLOWED_ORIGINS` in `.env` as needed (defaults to `*`; never use a port-carrying wildcard); prefer exact origins in production |
-| 9 | **Secret strength** | Use long random values for `TESTNET_JWT_SECRET` (or `JWT_SECRET`), `TESTNET_CLIENT_SECRET`, and `TESTNET_MCP_API_KEY` (`install` generates them — never reuse sample values) |
+| 7 | **License activation** | Production must activate the server license (`testnet.license.enabled` stays on); mount `/etc/machine-id` for a stable machine fingerprint |
+| 8 | **CORS allowlist** | Tighten `CORS_ALLOWED_ORIGINS` in `.env` as needed (defaults to `*`; never use a port-carrying wildcard) |
+| 9 | **Secret strength** | Use long random values for `JWT_SECRET`, `TESTNET_CLIENT_SECRET`, and `TESTNET_MCP_API_KEY` (`install` generates them — never reuse sample values) |
 | 10 | **Transport encryption** | Serve via HTTPS 3100 with certs from `gen-certs.sh`; port 80 only redirects |
 | 11 | **Database backups** | Schedule regular PostgreSQL backups (`pg_dump` steps in [Upgrades & Maintenance](/en/deploy/upgrade#data-backup-recovery)) |
-| 12 | **Minimal exposure** | Publish only 3100 (Nginx) publicly; never expose internal backend ports (`8081`/`8080`/`7070`), Redis (`6379`, still started by the one-click `deploy/docker-compose.yml`) or PostgreSQL (`5432`) |
-| 13 | **Runtime configuration** | The one-click `deploy/docker-compose.yml` runs the Go backend (`vnext` single binary `testnet-server`), with secrets taken from `.env` (`DB_ROOT_PASSWORD`/`JWT_SECRET`/`TESTNET_CLIENT_SECRET`/`TESTNET_MCP_API_KEY`/`ADMIN_INIT_PASSWORD`); never reuse dev defaults or placeholders, and set `TESTNET_V1_LICENSE_ENABLED=true` in production (the Go backend is a single binary plus a single PostgreSQL; the minimal containerized manifest lives at `vnext/deploy/docker-compose.yml`, see `vnext/deploy/README.md`) |
+| 12 | **Minimal exposure** | Publish only 3100 (Nginx) publicly; never expose `8081`/`5432`/`6379` |
 
 ---
 

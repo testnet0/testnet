@@ -1,6 +1,6 @@
 services:
   db:
-    image: ${OFFICIAL_REGISTRY:-}postgres:17-alpine
+    image: ${OFFICIAL_REGISTRY:-}postgres:16-alpine
     container_name: testnet-db
     restart: unless-stopped
     environment:
@@ -9,7 +9,6 @@ services:
       POSTGRES_DB: testnet
     volumes:
       - testnet-db-data:/var/lib/postgresql/data
-      # v1 业务 schema 基线 (sys_user / 资产表 / 权限种子; Go vnext v1 API 只读写不改表)
       - ./testnet-pg.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-testnet} -d testnet"]
@@ -29,45 +28,75 @@ services:
     networks:
       - testnet-backend
 
+  redis:
+    image: ${OFFICIAL_REGISTRY:-}redis:7-alpine
+    container_name: testnet-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-} --maxmemory 200mb --maxmemory-policy volatile-lru
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-}
+    volumes:
+      - testnet-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+    networks:
+      - testnet-backend
+
   testnet-server:
     image: ${DOCKER_REGISTRY:-}testnet-server:${TESTNET_VERSION:-latest}
     container_name: testnet-server
     restart: unless-stopped
-    # Go vnext 单二进制 (vnext/): REST / MCP / healthz, 单进程 --role=all, 单库单 DSN
     environment:
-      # --- HTTP 面 (REST/MCP) ------------------------------------------------
-      TESTNET_HTTP_ADDR: ":8080"
-      TESTNET_PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://localhost:3100}
-      TESTNET_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
-      TESTNET_JWT_SECRET: ${JWT_SECRET}
-      TESTNET_MCP_API_KEY: ${TESTNET_MCP_API_KEY:-}
-      # --- 唯一业务数据库 (vnext v1 API 自动迁移建表) --------------------------
-      TESTNET_PG_DSN: postgres://${DB_USERNAME:-testnet}:${DB_ROOT_PASSWORD}@db:5432/testnet?sslmode=disable
-      # --- 扫描节点注册密钥 (兼容既有 testnet-client 节点) -------------------
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://db:5432/testnet?stringtype=unspecified&reWriteBatchedInserts=true
+      DB_USERNAME: ${DB_USERNAME:-testnet}
+      DB_PASSWORD: ${DB_ROOT_PASSWORD}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET}
       TESTNET_CLIENT_SECRET: ${TESTNET_CLIENT_SECRET}
-      # --- 管理员首装引导 -----------------------------------------------------
-      TESTNET_ADMIN_PASSWORD: ${ADMIN_INIT_PASSWORD:-}
-      # --- 授权 --------------------------------------------------------------
-      TESTNET_V1_LICENSE_ENABLED: ${LICENSE_ENABLED:-false}
-      TESTNET_V1_LICENSE_DIR: /app/.license
+      TESTNET_MCP_API_KEY: ${TESTNET_MCP_API_KEY:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}
+      ADMIN_INIT_PASSWORD: ${ADMIN_INIT_PASSWORD:-}
+      TESTNET_LICENSE_FILE: ${TESTNET_LICENSE_FILE:-/app/.license/license.lic}
+      TESTNET_LICENSE_PUBLIC_KEY: ${TESTNET_LICENSE_PUBLIC_KEY:-}
+      SPRING_FLYWAY_BASELINE_ON_MIGRATE: "true"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75.0"
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
+      - ./testnet-server/uploads:/app/uploads
+      - ./testnet-server/logs:/app/logs
       - ./license/server:/app/.license
-      # 上传根目录 (v1 sys.storage.localPath 与 TESTNET_V1_UPLOAD_DIR 同为 /app/uploads)
-      - serveruploads:/app/uploads
+      - /etc/machine-id:/etc/machine-id:ro
     healthcheck:
-      # distroless 镜像无 shell/curl, 用二进制内置 healthcheck 子命令探活
-      test: ["CMD", "/usr/local/bin/testnet-server", "healthcheck", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8081/actuator/health || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
-      start_period: 30s
+      start_period: 60s
     deploy:
       resources:
         limits:
-          memory: 2G
+          memory: 4G
           cpus: "2.0"
     logging:
       driver: json-file
@@ -114,7 +143,7 @@ services:
     container_name: testnet-client
     restart: unless-stopped
     environment:
-      TESTNET_SERVER_URL: http://testnet-server:8080
+      TESTNET_SERVER_URL: http://testnet-server:8081
       TESTNET_CLIENT_SECRET: ${TESTNET_CLIENT_SECRET}
       TESTNET_NODE_NAME: ${TESTNET_NODE_NAME:-}
       TESTNET_DATA_DIR: /opt/testnet/client-data
@@ -155,7 +184,7 @@ services:
 
 volumes:
   testnet-db-data:
-  serveruploads:
+  testnet-redis-data:
 
 networks:
   testnet-backend:

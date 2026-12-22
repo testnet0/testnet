@@ -32,7 +32,7 @@ Of TestNet's 11 core facade tools, 8 cover a full business domain through an `ac
 | `await` | Suspend and wait for multiple tasks to finish |
 | `status` / `query` | Task status queries |
 | `logs` | Incremental console log stream (`offset`/`limit` paging) |
-| `view_output` | Inspect structured task output (`offset`/`limit` are UTF-8 bytes; continue with the returned `next_offset`; multibyte characters such as emoji are never cut in half) |
+| `view_output` | Inspect structured task output |
 | `cancel` | Cancel a queued or running task |
 | `retry` | Retry FAILED/CANCELLED terminal tasks (generates a new task, respects `max_retries` cap) |
 
@@ -52,7 +52,7 @@ Of TestNet's 11 core facade tools, 8 cover a full business domain through an `ac
 |--------|------|
 | `relay` | Single-step HTTP relay with automatic capture (supports `autoRegisterAsset`) |
 | `batch` | High-concurrency path/parameter probing (`{{FUZZ}}` placeholder) |
-| `view_body` | Chunked read of a record's full body (`part=res` response by default, `part=req` request; UTF-8 byte-boundary aligned) |
+| `view_body` | Chunked read of a record's full body (UTF-8 byte-boundary aligned) |
 | `diff` | Response diff between two records or two requests |
 | `list_records` | Paginated record search by project/asset scope (supports the `changedSince` cursor) |
 | `get_record` | Full request/response detail of one record |

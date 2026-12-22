@@ -5,7 +5,7 @@ description: 通知渠道配置与管理
 
 # 通知渠道
 
-TestNet 提供站内、邮件、Webhook、Telegram、钉钉、飞书、企业微信七种通知方式，帮助您及时了解任务执行状态和系统事件。
+TestNet 提供站内、邮件、Webhook、Telegram、钉钉、飞书六种通知方式，帮助您及时了解任务执行状态和系统事件。
 
 ## 查看站内通知
 
@@ -32,9 +32,6 @@ TestNet 提供站内、邮件、Webhook、Telegram、钉钉、飞书、企业微
 | ✅ **工作流完成** | `WORKFLOW_COMPLETED` | 工作流运行成功完成 |
 | ❌ **测试失败** | `TEST_FAILED` | 测试用例执行失败 |
 | ✅ **测试完成** | `TEST_COMPLETED` | 测试用例执行完成 |
-| ✅ **复测完成** | `RETEST_COMPLETED` | 漏洞复测执行完成 |
-| ✅ **复测确认已修复** | `RETEST_FIXED` | 复测确认漏洞已修复 |
-| 🔴 **复测确认仍可重现** | `RETEST_REPRODUCED` | 复测确认漏洞仍可重现 |
 
 ### 系统告警（WebSocket 实时推送）
 
@@ -100,16 +97,15 @@ https://open.feishu.cn/open-apis/bot/v2/hook/YOUR_TOKEN
 
 :::
 
-### 配置 Telegram / 钉钉 / 飞书 / 企业微信 通知
+### 配置 Telegram / 钉钉 / 飞书 通知
 
-除标准 Webhook 外，平台原生支持配置 Telegram、钉钉、飞书、企业微信等主流机器人通知渠道。支持的渠道列表可从「通知规则」表单动态获取（`GET /api/v1/notifications/channels`）：
+除标准 Webhook 外，平台原生支持配置 Telegram、钉钉、飞书等主流机器人通知渠道。支持的渠道列表可从「通知规则」表单动态获取（`GET /api/v1/notifications/channels`）：
 
 1. 进入「**资产管理**」→「**资产配置**」→「**通知联动**」
 2. 点击「**新建**」创建通知规则，选择目标通知渠道：
    - **钉钉**：配置 Webhook URL，可选配置加签密钥 Secret（`SEC` 开头，若机器人开启加签安全设置时填写）及可选被 `@` 人的手机号（多个以逗号分隔）；
    - **飞书**：配置 Webhook URL，可选配置签名密钥 Secret（若机器人开启签名校验时填写）；
-   - **Telegram**：配置 Bot Token（如 `123456:ABC-DEF1234...`）与接收消息的 Chat ID（数字，群组/频道含负号，多个以逗号分隔）；
-   - **企业微信（WeCom）**：配置群机器人 Webhook URL（`https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...`），也可在系统级 `notification.wecom.webhookUrl` 配置全局默认地址。
+   - **Telegram**：配置 Bot Token（如 `123456:ABC-DEF1234...`）与接收消息的 Chat ID（数字，群组/频道含负号，多个以逗号分隔）。
 3. 选择触发事件并保存规则。
 
 ---

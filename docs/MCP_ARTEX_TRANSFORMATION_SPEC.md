@@ -1,9 +1,7 @@
 # TestNet 平台 MCP 服务端面向 ARTEX 智能体协同改造技术规范
 
 > **目标受众**：TestNet 平台研发工程师 / 协同执行 Agent  
-> **文档定位**：本规范定义 TestNet 平台 Go 服务端（`vnext/`）与 Web 端（`testnet-web/`）针对外部多智能体系统的 MCP 协议优化与能力增强方案，提供代码文件路径、接口契约变更与回归测试命令。  
-> **架构迁移注记**：TestNet 后端已完成从 Java/Spring Boot 到 Go（`vnext/`）的全量迁移（验收见 TESTNET-5057 / TESTNET-5110），新功能统一在 `vnext/` 开发；旧 Java 工程 `testnet-server/` 已随 TESTNET-5190 从仓库删除。下文文件路径与回归测试命令已对齐至 Go 后端 `vnext/` 实现。  
-> **工具名注记**：早期草案中的 `*_facade` 命名已统一为实际暴露的 MCP 门面工具名（`testnet_asset` / `testnet_task` / `testnet_workflow` / `testnet_http` 等，以 `vnext/internal/transport/mcp/registry.go` 为准）。
+> **文档定位**：本规范详细定义 TestNet 平台服务端（`testnet-server`）与 Web 端（`testnet-web`）针对 ARTEX 等外部多智能体系统的协议优化与能力增强方案，提供精确的代码文件路径、接口契约变更、实现示例与回归测试命令。
 
 ---
 
@@ -23,79 +21,148 @@ ARTEX（Go + Next.js）作为外部多智能体决策系统，通过标准 MCP �
 
 ---
 
-## 二、详细代码改造清单（Go 后端 `vnext/`）
+## 二、详细代码改造清单（testnet-server）
 
 ### 2.1 资产与图谱门面轻量投影改造（View Projection）
 
 #### 涉及文件
-- `vnext/internal/transport/mcp/registry.go`（门面工具 Schema 定义）
-- `vnext/internal/v1/mcpfacade/asset_facade.go`（`testnet_asset` 查询与投影裁剪）
-- `vnext/internal/v1/mcpfacade/misc_facade.go`（`testnet_query_asset_graph` 拓扑裁剪）
+- `src/main/java/com/testnet/ai/mcp/tools/facade/AssetFacadeToolExecutor.java`
+- `src/main/java/com/testnet/ai/mcp/tools/QueryAssetsToolExecutor.java`
+- `src/main/java/com/testnet/ai/mcp/tools/QueryAssetGraphToolExecutor.java`
 
 #### 改造点 1：入参 Schema 扩展
-在 `testnet_asset` 与 `testnet_query_asset_graph` 的输入 Schema 中支持 `view` 枚举字段：
-```json
-{
-  "view": {
-    "type": "string",
-    "enum": ["brief", "summary", "full"],
-    "description": "返回字段投影模式：brief（极简核心字段，节省 Token，默认）、summary（含指纹和关键标签）、full（全量属性）",
-    "default": "brief"
-  }
+在 `AssetFacadeToolExecutor` 与 `QueryAssetsToolExecutor` 的 `getInputSchema()` 中增加 `view` 枚举字段：
+```java
+// 在 properties 定义中追加:
+properties.put("view", Map.of(
+    "type", "string",
+    "enum", List.of("brief", "summary", "full"),
+    "description", "返回字段投影模式：brief（极简核心字段，节省Token，默认）、summary（含指纹和关键标签）、full（全量属性）",
+    "default", "brief"
+));
+```
+
+#### 改造点 2：投影裁剪工具方法
+在 `com.testnet.ai.mcp.McpToolUtils` 中添加通用的资产字典裁剪辅助方法：
+```java
+public static Map<String, Object> projectAssetRecord(Map<String, Object> raw, String assetType, String view) {
+    if ("full".equalsIgnoreCase(view)) {
+        return raw;
+    }
+    Map<String, Object> projected = new LinkedHashMap<>();
+    // 公共字段
+    projected.put("id", raw.get("id"));
+    projected.put("type", assetType);
+    projected.put("projectId", raw.get("projectId"));
+    
+    switch (assetType.toLowerCase()) {
+        case "subdomain":
+            projected.put("subdomain", raw.get("subdomain"));
+            projected.put("cname", raw.get("cname"));
+            if ("summary".equalsIgnoreCase(view)) {
+                projected.put("ips", raw.get("ips"));
+            }
+            break;
+        case "ip":
+            projected.put("ip", raw.get("ip"));
+            projected.put("isCdn", raw.get("isCdn"));
+            if ("summary".equalsIgnoreCase(view)) {
+                projected.put("location", raw.get("location"));
+                projected.put("asn", raw.get("asn"));
+            }
+            break;
+        case "port":
+            projected.put("port", raw.get("port"));
+            projected.put("protocol", raw.get("protocol"));
+            projected.put("service", raw.get("service"));
+            if ("summary".equalsIgnoreCase(view)) {
+                projected.put("banner", raw.get("banner"));
+            }
+            break;
+        case "web":
+            projected.put("url", raw.get("url"));
+            projected.put("title", raw.get("title"));
+            projected.put("statusCode", raw.get("statusCode"));
+            if ("summary".equalsIgnoreCase(view)) {
+                projected.put("fingerprint", raw.get("fingerprint"));
+            }
+            break;
+        case "api":
+            projected.put("path", raw.get("path"));
+            projected.put("method", raw.get("method"));
+            if ("summary".equalsIgnoreCase(view)) {
+                projected.put("authType", raw.get("authType"));
+            }
+            break;
+        case "vul":
+            projected.put("title", raw.get("title"));
+            projected.put("severity", raw.get("severity"));
+            projected.put("targetUrl", raw.get("targetUrl"));
+            if ("summary".equalsIgnoreCase(view)) {
+                projected.put("cve", raw.get("cve"));
+            }
+            break;
+        default:
+            return raw;
+    }
+    return projected;
 }
 ```
 
-#### 改造点 2：投影裁剪规则
-在 `vnext/internal/v1/mcpfacade/asset_facade.go` 中按资产类型对记录做字段裁剪（`full` 返回完整字段；`brief` / `summary` 仅保留核心字段）：
-- 公共字段：`id`、`type`、`projectId`
-- `subdomain`：`subdomain`、`cname`（`summary` 追加 `ips`）
-- `ip`：`ip`、`isCdn`（`summary` 追加 `location`、`asn`）
-- `port`：`port`、`protocol`、`service`（`summary` 追加 `banner`）
-- `web`：`url`、`title`、`statusCode`（`summary` 追加 `fingerprint`）
-- `api`：`path`、`method`（`summary` 追加 `authType`）
-- `vul`：`title`、`severity`、`targetUrl`（`summary` 追加 `cve`）
-
-#### 改造点 3：资产图谱拓扑裁剪
-在 `testnet_query_asset_graph` BFS 遍历返回节点集合时，若 `view` 未显式指定为 `full`，剥离节点的 `rawHeaders`、`htmlBody`、`screenshot` 等高字节属性，仅保留 `id`、`label`、`type`、`riskLevel` 与连边 `relation`。
+#### 改造点 3：`QueryAssetGraphToolExecutor` 拓扑裁剪
+在 BFS 遍历返回节点集合时，若 `view` 未显式指定为 `full`，剥离 node 的 `rawHeaders`、`htmlBody`、`screenshot` 等高字节属性，仅保留 `id`、`label`、`type`、`riskLevel` 与连边 `relation`。
 
 ---
 
 ### 2.2 异步任务 Await 增强与取消联动（Task Lifecycle）
 
 #### 涉及文件
-- `vnext/internal/v1/mcpfacade/task_facade.go`（`testnet_task` await / cancel 逻辑）
-- `vnext/internal/transport/mcp/server.go`（JSON-RPC 分发与 `notifications/cancelled` 处理）
+- `src/main/java/com/testnet/ai/mcp/tools/AwaitTasksToolExecutor.java`
+- `src/main/java/com/testnet/ai/mcp/tools/facade/TaskFacadeToolExecutor.java`
+- `src/main/java/com/testnet/ai/mcp/McpJsonRpcDispatcher.java`
 
 #### 改造点 1：Await 返回附带增量摘要（Composite Await Result）
-当 `testnet_task(action="await")` 等待结束且状态为 `SUCCESS` 时，自动聚合产出摘要，避免 Agent 额外调用 `get_task_output`：
-```json
-{
-  "taskId": "<task-id>",
-  "status": "SUCCESS",
-  "durationMs": 1240,
-  "outputExcerpt": "<前 1000 字符结构化输出预览>",
-  "deltaAssets": {
-    "subdomain": 12,
-    "web": 4
-  }
-}
+当 `task_facade(action="await")` 等待结束且状态为 `SUCCESS` 时，自动聚合产出摘要，避免 Agent 额外调用 `get_task_output`：
+```java
+// 在 AwaitTasksToolExecutor 执行成功分支中增强返回 Map:
+Map<String, Object> resultPayload = new LinkedHashMap<>();
+resultPayload.put("taskId", taskId);
+resultPayload.put("status", finalStatus);
+resultPayload.put("durationMs", elapsedMs);
+
+// 提取前 1000 字符的结构化输出摘要 (如 JSON/行文本预览)
+String outputExcerpt = taskOutputService.getTaskOutputExcerpt(taskId, 1000);
+resultPayload.put("outputExcerpt", outputExcerpt);
+
+// 统计该任务生成的资产变动数量 (如有)
+Map<String, Integer> deltaAssets = assetLinkageService.countAssetsProducedByTask(taskId);
+resultPayload.put("deltaAssets", deltaAssets);
 ```
 
 #### 改造点 2：MCP 取消通知绑定（`notifications/cancelled`）
-在 `vnext/internal/transport/mcp/server.go` 中处理标准 MCP 取消通知 `notifications/cancelled`：解析 `params.requestId`，查找该请求关联的在途任务并触发任务取消，通知不返回 JSON-RPC 响应体（HTTP 202）。
+在 `McpJsonRpcDispatcher.java` 中支持处理标准 MCP 取消通知：
+```java
+if ("notifications/cancelled".equals(request.getMethod())) {
+    Map<String, Object> params = request.getParamsAsMap();
+    String requestId = (String) params.get("requestId");
+    // 查找该请求关联正在异步运行的 taskId 并调用 TaskDispatcherService.cancelTask
+    taskDispatcherService.cancelTaskByClientRequestId(requestId);
+    return null; // 通知无需 JSON-RPC 回复
+}
+```
 
 ---
 
 ### 2.3 任务意图排他与并发去重（Intent De-duplication）
 
 #### 涉及文件
-- `vnext/internal/v1/mcpfacade/workflow_facade.go`
-- `vnext/internal/v1/exec/exec_workflow.go`
+- `src/main/java/com/testnet/ai/mcp/tools/facade/WorkflowFacadeToolExecutor.java`
+- `src/main/java/com/testnet/ai/mcp/tools/RunWorkflowToolExecutor.java`
 
 #### 改造方案
-在 `testnet_workflow(action="run")` 入口增加目标并发校验逻辑：
+在 `workflow_facade(action="run")` 入口增加目标并发校验逻辑：
 1. 提取入参：`projectId`、`workflowId`、`target`；
-2. 查询 PostgreSQL 任务/运行表：检查同 `projectId + workflowId + target` 是否已有状态为 `PENDING` 或 `RUNNING` 的活动任务；
+2. 查询 Redis 或数据库任务表：检查同 `projectId + workflowId + target` 是否已有状态为 `PENDING` 或 `RUNNING` 的活动任务；
 3. **处理策略**：
    - 若入参未指定 `force: true` 且存在活动任务，则**不重复创建任务**，直接返回现有任务详情：
      ```json
@@ -113,12 +180,11 @@ ARTEX（Go + Next.js）作为外部多智能体决策系统，通过标准 MCP �
 ### 2.4 流量中继 HAR 1.2 证据支持（Evidence Harmonization）
 
 #### 涉及文件
-- `vnext/internal/v1/mcpfacade/http_facade.go`
-- `vnext/internal/v1/ops/http_record.go`
-- `vnext/internal/v1/ops/http_record_relay.go`
+- `src/main/java/com/testnet/ai/mcp/tools/facade/HttpFacadeToolExecutor.java`
+- `src/main/java/com/testnet/engagement/service/impl/HttpRelayServiceImpl.java`
 
 #### 改造点
-在 `testnet_http(action="relay")` 的返回值中，显式包含 `httpRecordId` 以及请求/响应指纹：
+在 `http_facade(action="relay")` 的返回值中，显式包含 `httpRecordId` 以及请求/响应指纹：
 ```json
 {
   "httpRecordId": 1024,
@@ -129,7 +195,7 @@ ARTEX（Go + Next.js）作为外部多智能体决策系统，通过标准 MCP �
   "body": "..."
 }
 ```
-当 Agent 调用 `testnet_http(action="export_har", recordIds=[1024])` 时，直接返回标准格式的 HAR 1.2 JSON 字符串，可直接作为外部渗透系统的流量证据。
+当 Agent 调用 `http_facade(action="export_har", recordIds=[1024])` 时，直接返回标准格式的 HAR 1.2 JSON 字符串，可直接作为 ARTEX 漏洞报告的流量证据。
 
 ---
 
@@ -154,24 +220,22 @@ ARTEX（Go + Next.js）作为外部多智能体决策系统，通过标准 MCP �
 
 完成上述修改后，必须运行以下命令进行工程验证：
 
-### 4.1 Go 后端单元与集成测试
+### 4.1 后端单元与集成测试
 ```bash
-cd vnext
-go build ./...
-go vet ./...
-go test -count=1 ./internal/transport/mcp/... ./internal/v1/mcpfacade/... ./internal/v1/mcpaudit/... ./internal/v1/ops/...
+cd /home/testnet/testnet-public/testnet-server
+mvn test -Dtest=AssetFacadeToolExecutorTest,WorkflowRunMcpToolsTest,McpJsonRpcDispatcherTest,HttpRelayToolExecutorTest
 ```
-> 若需执行依赖真实 PostgreSQL 的 v1 MCP 集成测试，请先设置 `TESTNET_PG_DSN`。
 
 ### 4.2 MCP 端到端协议测试
 ```bash
-# 运行 MCP 协议与门面测试套件（仓库根目录）
+cd /home/testnet/testnet-public
+# 运行 MCP 协议与门面测试套件
 python3 -m pytest tests/api/test_mcp_protocol.py tests/api/test_mcp_e2e.py -v
 ```
 
 ### 4.3 cURL 手动验证 Brief 模式
 ```bash
-# 验证 testnet_asset 的 brief 模式
+# 验证 asset_facade 的 brief 模式
 curl -X POST http://localhost:8081/mcp/v1 \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <YOUR_API_KEY>" \
@@ -180,7 +244,7 @@ curl -X POST http://localhost:8081/mcp/v1 \
     "id": 1,
     "method": "tools/call",
     "params": {
-      "name": "testnet_asset",
+      "name": "testnet_asset_facade",
       "arguments": {
         "action": "query",
         "type": "subdomain",

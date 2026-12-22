@@ -40,29 +40,8 @@ else
 fi
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 
-# ─── 安装目录安全边界 (TESTNET-4616) ─────────────────────────────────────────
-# --dir 一旦被误传为 / 、$HOME 或系统目录，uninstall 的 rm -rf 会删除任意目录。
-# 因此：① 校验拒绝空值/相对路径/根目录/系统目录/含 .. 的路径；
-#       ② 安装成功写入标记文件，uninstall 只删除带标记且落在允许根内的目录。
-INSTALL_MARKER=".testnet-client-install"
-SAFE_INSTALL_ROOTS=("/opt/testnet" "${HOME}" "/var/lib/testnet" "/usr/local/lib/testnet" "/srv/testnet")
-FORBIDDEN_INSTALL_DIRS=("/" "/bin" "/boot" "/dev" "/etc" "/home" "/lib" "/lib32" "/lib64" \
-    "/opt" "/proc" "/root" "/run" "/sbin" "/sys" "/srv" "/tmp" "/usr" "/var")
-
-# 双分发源: 均可通过环境变量覆盖, 便于内网镜像 / 离线验证。
-CNB_RELEASE_BASE="${CNB_RELEASE_BASE:-https://cnb.cool/testnet0/testnet-public/-/releases/download}"
-GITHUB_RELEASE_BASE="${GITHUB_RELEASE_BASE:-https://github.com/testnet0/testnet/releases/download}"
-CNB_RAW_BASE="${CNB_RAW_BASE:-https://cnb.cool/testnet0/testnet-public/-/git/raw/main}"
-GITHUB_RAW_BASE="${GITHUB_RAW_BASE:-https://raw.githubusercontent.com/testnet0/testnet/main}"
-# 由 resolve_version_and_source 探测填充: raw 与 release 各自一对主源/回退源。
-RAW_PRIMARY=""
-RAW_FALLBACK=""
-REL_PRIMARY=""
-REL_FALLBACK=""
-DOWNLOAD_URL=""
-DOWNLOAD_FALLBACK_URL=""
-SELECTED_PRIMARY=""
-SELECTED_FALLBACK=""
+CNB_RELEASE_BASE="https://cnb.cool/testnet0/testnet-public/-/releases/download"
+GITHUB_RELEASE_BASE="https://github.com/testnet0/testnet/releases/download"
 
 # ─── 帮助 ────────────────────────────────────────────────────────────────────
 usage() {
@@ -78,7 +57,6 @@ usage() {
     echo -e "${BOLD}可选配置:${NC}"
     echo "  -n, --node-name   <NAME>   节点标识名称 (默认: 当前主机名)"
     echo "  -d, --dir         <PATH>   安装目录 (root 默认: /opt/testnet/client, 普通用户默认: ~/testnet-client)"
-    echo "                             仅接受允许根内的绝对路径: /opt/testnet、~/、/var/lib/testnet、/usr/local/lib/testnet、/srv/testnet"
     echo "  -c, --concurrent  <NUM>    最大并发任务数 (默认: 5)"
     echo "  -v, --version     <VER>    指定版本 (默认: latest, 例如 v3.0.5)"
     echo "  --user                     强制使用普通用户级 systemd 自启服务 (免 root)"
@@ -126,73 +104,15 @@ fetch_url() {
     fi
 }
 
-# 限时探测: 输出 "<状态码> <耗时毫秒>", 供 CNB / GitHub 双源测速择优。
-probe_url_timed() {
-    local url="$1" status elapsed_ms
+probe_status() {
+    local url="$1"
     if command -v curl >/dev/null 2>&1; then
-        local result
-        result=$(curl -o /dev/null -s -w "%{http_code} %{time_total}" --connect-timeout 2 -m 5 "$url" 2>/dev/null) || result="000 5.000"
-        status="${result%% *}"
-        elapsed_ms=$(awk -v t="${result##* }" 'BEGIN{printf "%d", t*1000}')
+        curl -o /dev/null -s -w "%{http_code}" --connect-timeout 3 -m 5 "$url" 2>/dev/null || echo "000"
     elif command -v wget >/dev/null 2>&1; then
-        local start end
-        start=$(date +%s%N 2>/dev/null); [ -n "$start" ] || start=0
-        wget --spider --timeout=2 --tries=1 "$url" >/dev/null 2>&1 && status="200" || status="000"
-        end=$(date +%s%N 2>/dev/null); [ -n "$end" ] || end=0
-        if [ "$start" != "0" ] && [ "$end" -ge "$start" ]; then
-            elapsed_ms=$(( (end - start) / 1000000 ))
-        else
-            elapsed_ms=5000
-        fi
+        wget --spider --timeout=3 --tries=1 "$url" >/dev/null 2>&1 && echo "200" || echo "000"
     else
-        status="000"; elapsed_ms=5000
+        echo "000"
     fi
-    echo "$status $elapsed_ms"
-}
-
-# 对两个候选 URL 限时测速, 结果写入 SELECTED_PRIMARY / SELECTED_FALLBACK。
-# 双侧可达时取耗时更短者为主; 仅一侧可达时取该侧; 均不可达时仍取较快者并保留另一侧回退。
-select_fastest() {
-    local url_a="$1" url_b="$2"
-    local res_a res_b code_a code_b ms_a ms_b ok_a=false ok_b=false
-    res_a=$(probe_url_timed "$url_a")
-    res_b=$(probe_url_timed "$url_b")
-    code_a="${res_a%% *}"; ms_a="${res_a##* }"
-    code_b="${res_b%% *}"; ms_b="${res_b##* }"
-    case "$code_a" in 200|301|302) ok_a=true ;; esac
-    case "$code_b" in 200|301|302) ok_b=true ;; esac
-    if $ok_a && $ok_b; then
-        if [ "$ms_b" -lt "$ms_a" ]; then
-            SELECTED_PRIMARY="$url_b"; SELECTED_FALLBACK="$url_a"
-        else
-            SELECTED_PRIMARY="$url_a"; SELECTED_FALLBACK="$url_b"
-        fi
-    elif $ok_a; then
-        SELECTED_PRIMARY="$url_a"; SELECTED_FALLBACK="$url_b"
-    elif $ok_b; then
-        SELECTED_PRIMARY="$url_b"; SELECTED_FALLBACK="$url_a"
-    else
-        if [ "$ms_b" -lt "$ms_a" ]; then
-            SELECTED_PRIMARY="$url_b"; SELECTED_FALLBACK="$url_a"
-        else
-            SELECTED_PRIMARY="$url_a"; SELECTED_FALLBACK="$url_b"
-        fi
-    fi
-}
-
-# 依次从主源 / 回退源下载同一个 URL 内容, 任一成功即返回 0。
-fetch_url_fallback() {
-    local primary="$1" fallback="$2" out="$3"
-    local url
-    for url in "$primary" "$fallback"; do
-        [ -n "$url" ] || continue
-        rm -f "$out"
-        # grep -I: 二进制(压缩包)按"无匹配"处理, 只拦截文本错误页; 否则 tar.gz 会被误判为异常内容。
-        if fetch_url "$url" "$out" 2>/dev/null && [ -s "$out" ] && ! grep -IqE '^\{|^<html|^<!DOCTYPE|^404:' "$out"; then
-            return 0
-        fi
-    done
-    return 1
 }
 
 can_sudo() {
@@ -203,109 +123,6 @@ can_sudo() {
         return 0
     fi
     return 1
-}
-
-# ─── 安装目录解析与校验 (TESTNET-4616) ──────────────────────────────────────
-# 词法上只接受绝对路径，并拒绝 . / .. / 连续斜杠；再解析已有前缀的物理路径，
-# 防止通过符号链接把安装/删除动作逃逸到允许根之外。
-resolve_install_dir() {
-    local p="$1"
-    local probe="$p"
-    local suffix=""
-    local phys
-
-    [[ "$p" == /* ]] || return 1
-
-    while [[ ! -e "$probe" ]]; do
-        [[ "$probe" == "/" ]] && break
-        suffix="/$(basename "$probe")${suffix}"
-        probe="$(dirname "$probe")"
-    done
-
-    phys=$(cd -P -- "$probe" 2>/dev/null && pwd -P) || return 1
-    printf '%s%s\n' "${phys%/}" "$suffix"
-}
-
-validate_install_dir() {
-    local raw="${1:-}"
-    local normalized
-    local resolved
-    local root
-    local root_resolved
-    local forbidden
-    local allowed=""
-
-    if [[ -z "$raw" ]]; then
-        echo -e "${RED}错误: --dir 不能为空，请指定安装目录${NC}" >&2
-        return 1
-    fi
-    if [[ "$raw" != /* ]]; then
-        echo -e "${RED}错误: --dir 必须是绝对路径: ${raw}${NC}" >&2
-        return 1
-    fi
-    case "$raw" in
-        *"//"*)
-            echo -e "${RED}错误: --dir 含连续斜杠，拒绝: ${raw}${NC}" >&2
-            return 1
-            ;;
-    esac
-
-    # 去掉尾部斜杠后按组件检查 . 与 ..
-    normalized="${raw}"
-    while [[ "$normalized" == */ ]]; do
-        normalized="${normalized%/}"
-    done
-    case "/${normalized}/" in
-        *"/../"*|*"/./"*)
-            echo -e "${RED}错误: --dir 不允许包含 . 或 .. 路径段: ${raw}${NC}" >&2
-            return 1
-            ;;
-    esac
-
-    for forbidden in "${FORBIDDEN_INSTALL_DIRS[@]}"; do
-        if [[ -z "$normalized" || "$normalized" == "$forbidden" ]]; then
-            echo -e "${RED}错误: --dir 禁止指向根目录或系统目录 (${raw})${NC}" >&2
-            return 1
-        fi
-    done
-
-    if ! resolved=$(resolve_install_dir "$normalized"); then
-        echo -e "${RED}错误: 无法解析 --dir 路径: ${raw}${NC}" >&2
-        return 1
-    fi
-
-    # 解析后必须严格位于允许的安装根之下（根目录本身也不允许）
-    for root in "${SAFE_INSTALL_ROOTS[@]}"; do
-        [[ -z "$root" || "$root" == "/" ]] && continue
-        root="${root%/}"
-        if [[ "$resolved" == "$root"/* ]]; then
-            allowed="yes"
-            break
-        fi
-        if root_resolved=$(resolve_install_dir "$root"); then
-            if [[ "$resolved" == "$root_resolved"/* ]]; then
-                allowed="yes"
-                break
-            fi
-        fi
-    done
-
-    if [[ "$allowed" != "yes" ]]; then
-        echo -e "${RED}错误: --dir 必须位于允许的安装根内 (${SAFE_INSTALL_ROOTS[*]})，拒绝: ${raw}${NC}" >&2
-        return 1
-    fi
-    return 0
-}
-
-# 写入安装标记：uninstall 只删除带此标记的目录
-write_install_marker() {
-    mkdir -p "$INSTALL_DIR"
-    {
-        echo "installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        echo "installed_by=${CURRENT_USER}"
-        echo "version=${VERSION}"
-    } > "${INSTALL_DIR}/${INSTALL_MARKER}"
-    chmod 0644 "${INSTALL_DIR}/${INSTALL_MARKER}" 2>/dev/null || true
 }
 
 # ─── 参数解析 ────────────────────────────────────────────────────────────────
@@ -334,13 +151,12 @@ parse_args() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            # OPS-02: 带值参数先校验值存在, set -u 下缺参直接崩溃且报错晦涩
-            -s|--server-url)  [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; SERVER_URL="$2"; shift 2 ;;
-            -k|--secret)      [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; CLIENT_SECRET="$2"; shift 2 ;;
-            -n|--node-name)   [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; NODE_NAME="$2"; shift 2 ;;
-            -d|--dir)         [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; INSTALL_DIR="$2"; shift 2 ;;
-            -c|--concurrent)  [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; MAX_CONCURRENT="$2"; shift 2 ;;
-            -v|--version)     [[ $# -ge 2 ]] || { echo "错误: $1 需要一个参数值" >&2; exit 1; }; VERSION="$2"; shift 2 ;;
+            -s|--server-url)  SERVER_URL="$2"; shift 2 ;;
+            -k|--secret)      CLIENT_SECRET="$2"; shift 2 ;;
+            -n|--node-name)   NODE_NAME="$2"; shift 2 ;;
+            -d|--dir)         INSTALL_DIR="$2"; shift 2 ;;
+            -c|--concurrent)  MAX_CONCURRENT="$2"; shift 2 ;;
+            -v|--version)     VERSION="$2"; shift 2 ;;
             --user)           SYSTEMD_MODE="user"; INSTALL_SYSTEMD=true; shift ;;
             --system)         SYSTEMD_MODE="system"; INSTALL_SYSTEMD=true; shift ;;
             --no-systemd)     INSTALL_SYSTEMD=false; SYSTEMD_MODE="none"; shift ;;
@@ -350,9 +166,6 @@ parse_args() {
             *) echo -e "${RED}未知参数: $1${NC}"; usage; exit 1 ;;
         esac
     done
-
-    # TESTNET-4616: 任何使用安装目录的动作都先校验，非法 --dir 在触碰系统前退出
-    validate_install_dir "$INSTALL_DIR" || exit 1
 
     if [[ "$ACTION" == "install" ]]; then
         if [[ -z "$SERVER_URL" ]]; then
@@ -455,19 +268,12 @@ check_system() {
 resolve_version_and_source() {
     echo -e "${CYAN}[2/5] 解析客户端版本与下载镜像源...${NC}"
 
-    # raw 源对供版本查询与脚本自固化共用, 双侧测速择优; 记录的是基址(不带 /deploy/version.yml)。
-    select_fastest "${CNB_RAW_BASE}/deploy/version.yml" "${GITHUB_RAW_BASE}/deploy/version.yml"
-    if [[ "$SELECTED_PRIMARY" == "${CNB_RAW_BASE}"* ]]; then
-        RAW_PRIMARY="$CNB_RAW_BASE"; RAW_FALLBACK="$GITHUB_RAW_BASE"
-    else
-        RAW_PRIMARY="$GITHUB_RAW_BASE"; RAW_FALLBACK="$CNB_RAW_BASE"
-    fi
-
     if [[ "$VERSION" == "latest" ]]; then
         echo -n "  - 查询最新 Release 版本 ... "
+        local version_url="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy/version.yml"
         local tmp_ver
         tmp_ver=$(mktemp)
-        if fetch_url_fallback "${RAW_PRIMARY}/deploy/version.yml" "${RAW_FALLBACK}/deploy/version.yml" "$tmp_ver"; then
+        if fetch_url "$version_url" "$tmp_ver" 2>/dev/null && [[ -s "$tmp_ver" ]]; then
             local parsed
             parsed=$(grep -E "^version[:=]" "$tmp_ver" | sed -E 's/^version[:=][[:space:]]*//' | tr -d '\r' || true)
             if [[ -n "$parsed" ]]; then VERSION="$parsed"; fi
@@ -481,24 +287,21 @@ resolve_version_and_source() {
 
     TARBALL_NAME="testnet-client-linux-${ARCH_NAME}.tar.gz"
 
-    # release 源对独立测速: 更快且可达的 Release 包地址为主, 另一侧回退。
-    echo -n "  - 探测最快下载镜像 ... "
-    select_fastest "${CNB_RELEASE_BASE}/${VERSION}/${TARBALL_NAME}" "${GITHUB_RELEASE_BASE}/${VERSION}/${TARBALL_NAME}"
-    REL_PRIMARY="$SELECTED_PRIMARY"
-    REL_FALLBACK="$SELECTED_FALLBACK"
-    DOWNLOAD_URL="$REL_PRIMARY"
-    DOWNLOAD_FALLBACK_URL="$REL_FALLBACK"
-    if [[ "$DOWNLOAD_URL" == "$CNB_RELEASE_BASE"* ]]; then
-        echo -e "${GREEN}可用 (CNB 加速源优先)${NC}"
+    echo -n "  - 探测国内 CNB 下载镜像 ... "
+    local cnb_url="${CNB_RELEASE_BASE}/${VERSION}/${TARBALL_NAME}"
+    local cnb_status
+    cnb_status=$(probe_status "$cnb_url")
+
+    if [[ "$cnb_status" == "200" || "$cnb_status" == "302" || "$cnb_status" == "301" ]]; then
+        DOWNLOAD_URL="$cnb_url"
+        echo -e "${GREEN}可用 (CNB 加速源)${NC}"
     else
-        echo -e "${GREEN}可用 (GitHub Releases 优先)${NC}"
+        DOWNLOAD_URL="${GITHUB_RELEASE_BASE}/${VERSION}/${TARBALL_NAME}"
+        echo -e "${YELLOW}连接受限，切换至 GitHub Releases${NC}"
     fi
 
     echo -e "  ${GREEN}✓${NC} 目标版本: ${BOLD}${VERSION}${NC} (${ARCH_NAME})"
     echo -e "  ${GREEN}✓${NC} 下载地址: ${DOWNLOAD_URL}"
-    if [[ -n "$DOWNLOAD_FALLBACK_URL" && "$DOWNLOAD_FALLBACK_URL" != "$DOWNLOAD_URL" ]]; then
-        echo -e "  ${YELLOW}↳${NC} 回退地址: ${DOWNLOAD_FALLBACK_URL}"
-    fi
 }
 
 # ─── 3. 下载并解压 ───────────────────────────────────────────────────────────
@@ -511,9 +314,9 @@ download_and_extract() {
 
     local tarball="${tmp_dir}/${TARBALL_NAME}"
     echo -n "  - 正在下载 ${TARBALL_NAME} ... "
-    if ! fetch_url_fallback "$DOWNLOAD_URL" "$DOWNLOAD_FALLBACK_URL" "$tarball"; then
+    if ! fetch_url "$DOWNLOAD_URL" "$tarball"; then
         echo -e "${RED}失败${NC}"
-        echo -e "${RED}错误: 无法下载客户端包 (主源与回退源均失败)，请检查网络或手动下载: ${DOWNLOAD_URL}${NC}"
+        echo -e "${RED}错误: 无法下载客户端包，请检查网络或手动下载: ${DOWNLOAD_URL}${NC}"
         exit 1
     fi
     echo -e "${GREEN}成功${NC}"
@@ -550,16 +353,14 @@ download_and_extract() {
 # ─── 固化脚本自身并创建全局快捷命令 ──────────────────────────────────────────
 persist_script_and_symlinks() {
     local target_script="${INSTALL_DIR}/install-client.sh"
-    # 与版本查询共用已测速的 raw 源对: 主源失败时自动回退到 GitHub/CNB 另一侧。
-    local raw_script_url="${RAW_PRIMARY:-${CNB_RAW_BASE}}/install-client.sh"
-    local raw_script_fallback="${RAW_FALLBACK:-${GITHUB_RAW_BASE}}/install-client.sh"
+    local raw_script_url="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/install-client.sh"
 
     # 如果当前脚本是一个实际存在的普通磁盘文件，直接拷贝
     if [[ -f "$0" && ! "$0" =~ ^/dev/fd && ! "$0" =~ ^/proc/ ]]; then
         cp -f "$0" "$target_script" 2>/dev/null || true
     else
-        # 否则从主源/回退源下载自身落盘保存
-        fetch_url_fallback "$raw_script_url" "$raw_script_fallback" "$target_script" || true
+        # 否则通过 curl/wget 将自身下载落盘保存
+        fetch_url "$raw_script_url" "$target_script" 2>/dev/null || true
     fi
 
     if [[ -f "$target_script" ]]; then
@@ -875,8 +676,8 @@ cmd_update() {
     trap "rm -rf '$tmp_dir'" EXIT
 
     local tarball="${tmp_dir}/${TARBALL_NAME}"
-    if ! fetch_url_fallback "$DOWNLOAD_URL" "$DOWNLOAD_FALLBACK_URL" "$tarball"; then
-        echo -e "${RED}下载新版本失败 (主源与回退源均不可用)${NC}"; exit 1
+    if ! fetch_url "$DOWNLOAD_URL" "$tarball"; then
+        echo -e "${RED}下载新版本失败${NC}"; exit 1
     fi
 
     # 完整性预检: 与全新安装路径同等严格。损坏包绝不进入换装流程,
@@ -939,9 +740,6 @@ cmd_update() {
 
     echo -e "${GREEN}✓ 二进制更新成功: ${VERSION} (节点配置保持不变)${NC}"
 
-    # TESTNET-4616: 兼容早期无标记的安装，升级成功后补写安装标记
-    write_install_marker
-
     # 重新启动服务
     cmd_manage "start"
     echo -e "${GREEN}✅ 客户端已平滑升级并重启完成！${NC}"
@@ -951,23 +749,6 @@ cmd_update() {
 cmd_uninstall() {
     print_header
     echo -e "${YELLOW}>>> 准备卸载 TestNet 扫描探针客户端...${NC}"
-
-    # TESTNET-4616: 卸载前先确认目标是本脚本创建的安装目录（带安装标记且位于允许根内），
-    # 校验失败必须在停服务/杀进程/rm -rf 之前退出，避免 --dir 误传删掉任意目录。
-    validate_install_dir "$INSTALL_DIR" || exit 1
-    if [[ -e "$INSTALL_DIR" ]]; then
-        local resolved_dir
-        if ! resolved_dir=$(resolve_install_dir "$INSTALL_DIR"); then
-            echo -e "${RED}错误: 无法解析安装目录，已中止卸载: ${INSTALL_DIR}${NC}"
-            exit 1
-        fi
-        if [[ ! -f "${resolved_dir}/${INSTALL_MARKER}" ]]; then
-            echo -e "${RED}错误: ${INSTALL_DIR} 缺少安装标记 ${INSTALL_MARKER}，不是本脚本创建的安装目录${NC}"
-            echo -e "${RED}已拒绝执行卸载，未删除任何文件${NC}"
-            echo -e "${YELLOW}如确认无误，请人工执行: rm -rf '${INSTALL_DIR}'${NC}"
-            exit 1
-        fi
-    fi
 
     detect_active_service
 
@@ -997,10 +778,8 @@ cmd_uninstall() {
     fi
 
     # 2. 终止残留进程
-    # OPS-01: pgrep -f "testnet-client" 会匹配到执行链自身 (testnet-client-ctl
-    # 或脚本路径本身含关键字), kill 前必须排除本脚本与父进程, 否则卸载自杀中断
     local pids
-    pids=$(pgrep -f "testnet-client" | grep -vwE "^($$|$PPID)$" || true)
+    pids=$(pgrep -f "testnet-client" || true)
     if [[ -n "$pids" ]]; then
         echo -e "  - 终止残留客户端进程: ${pids}"
         kill $pids 2>/dev/null || true
@@ -1024,16 +803,12 @@ cmd_uninstall() {
 
     # 4. 可选彻底清理持久化节点 ID 与缓存
     if [[ "$PURGE_DATA" == "true" ]]; then
-        if [[ -z "${HOME:-}" || "$HOME" == "/" ]]; then
-            echo -e "${RED}错误: HOME 环境变量异常 (${HOME:-<empty>})，已跳过缓存清理${NC}"
-        else
-            echo -e "  - 彻底清理本地缓存与节点指纹 (~/.testnet) ..."
-            rm -rf "${HOME}/.testnet"
-            if [[ $EUID -eq 0 && -d /root/.testnet ]]; then
-                rm -rf /root/.testnet
-            fi
-            echo -e "  ${GREEN}✓${NC} 历史缓存已清理完毕"
+        echo -e "  - 彻底清理本地缓存与节点指纹 (~/.testnet) ..."
+        rm -rf "${HOME}/.testnet"
+        if [[ $EUID -eq 0 ]]; then
+            rm -rf /root/.testnet
         fi
+        echo -e "  ${GREEN}✓${NC} 历史缓存已清理完毕"
     else
         echo -e "  ${YELLOW}ℹ${NC} 提示: 节点的持久化 ID 与缓存仍保留在 ~/.testnet/。若需彻底删除请运行: rm -rf ~/.testnet"
     fi
@@ -1056,7 +831,6 @@ main() {
             download_and_extract
             write_config
             setup_systemd
-            write_install_marker
             echo ""
             echo -e "${GREEN}================================================================${NC}"
             echo -e "${GREEN}  ✅ TestNet 扫描探针部署成功！${NC}"

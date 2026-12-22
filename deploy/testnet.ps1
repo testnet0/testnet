@@ -133,39 +133,24 @@ Function Get-RemoteVersion {
 
 # 同步最新部署文件与管理脚本自更新 (与 testnet.sh sync_latest_files 语义对齐):
 # 修复此前 Windows 侧 update 永远收不到部署层修复的漂移 (reset-password 哈希错配曾因此长期潜伏)。
-# 返回值 = 同步失败项数 (0 表示全部成功/已是最新); update 主流程据此阻断"升级成功"结论。
 Function Sync-LatestFiles {
     param([string[]]$InvokeArgs)
     Write-Host "正在检查配置文件与管理脚本更新..." -ForegroundColor Cyan
     $tmpVersionFile = "version.yml.tmp"
-    $syncFailureDetails = @()
-
-    # 所有失败出口 (含提前 return) 统一披露清单, 避免"计数返回了但清单没打印"。
-    function Write-SyncFailureList {
-        if ($syncFailureDetails.Count -gt 0) {
-            Write-Host "警告: $($syncFailureDetails.Count) 个文件未能同步。" -ForegroundColor Yellow
-            Write-Host "失败清单 (含期望/实际 MD5):" -ForegroundColor Yellow
-            foreach ($detail in $syncFailureDetails) { Write-Host "  - $detail" -ForegroundColor Yellow }
-        }
-    }
 
     try {
         Invoke-WebRequest -Uri $script:VersionUrl -OutFile $tmpVersionFile -TimeoutSec 10 -UseBasicParsing -ErrorAction Stop
     } catch {}
 
     if (-not (Test-Path $tmpVersionFile)) {
-        $syncFailureDetails += "version.yml (版本清单): 拉取失败 (清单 404/网络不可达)"
         Write-Host "警告: 无法获取远程版本清单，跳过配置文件同步。" -ForegroundColor Yellow
-        Write-SyncFailureList
-        return $syncFailureDetails.Count
+        return
     }
     $headSample = (Get-Content $tmpVersionFile -TotalCount 2) -join "`n"
     if ($headSample -match "^\{|^<html>") {
-        $syncFailureDetails += "version.yml (版本清单): 响应为 JSON/HTML，不是 YAML 清单"
         Write-Host "警告: 无法获取远程版本清单，跳过配置文件同步。" -ForegroundColor Yellow
         Remove-Item $tmpVersionFile -Force -ErrorAction SilentlyContinue
-        Write-SyncFailureList
-        return $syncFailureDetails.Count
+        return
     }
 
     # 解析 files: 块条目 ("  - path:md5" / "  - version.yml")
@@ -177,11 +162,9 @@ Function Sync-LatestFiles {
         if ($inFiles -and $line -match "^\s*-\s+(.+?)\s*$") { $entries += $Matches[1] }
     }
     if ($entries.Count -eq 0) {
-        $syncFailureDetails += "version.yml (版本清单): 未解析到 files 条目 (坏 YAML/空清单)"
         Write-Host "警告: 解析文件列表失败，跳过同步。" -ForegroundColor Yellow
         Remove-Item $tmpVersionFile -Force -ErrorAction SilentlyContinue
-        Write-SyncFailureList
-        return $syncFailureDetails.Count
+        return
     }
 
     # 已泄露私钥指纹: 与 testnet.sh LEAKED_KEY_MD5 一致, 本机专属证书严禁被随库公共密钥覆盖
@@ -235,13 +218,11 @@ Function Sync-LatestFiles {
         } catch {}
         if (-not (Test-Path $tmpFile)) {
             Write-Host "失败 (跳过)" -ForegroundColor Red
-            $syncFailureDetails += "${file}: 下载失败 (无响应体，期望 MD5 $expectedMd5，实际 MD5 <无>)"
             continue
         }
         $tmpHead = (Get-Content $tmpFile -TotalCount 1 -ErrorAction SilentlyContinue)
         if ($tmpHead -match "^\{|^<html>") {
             Write-Host "失败 (跳过)" -ForegroundColor Red
-            $syncFailureDetails += "${file}: 下载失败 (响应为 JSON/HTML，期望 MD5 $expectedMd5，实际 MD5 <无>)"
             Remove-Item $tmpFile -Force -ErrorAction SilentlyContinue
             continue
         }
@@ -249,7 +230,6 @@ Function Sync-LatestFiles {
         try { $downloadedMd5 = (Get-FileHash -Path $tmpFile -Algorithm MD5).Hash.ToLower() } catch {}
         if (-not $downloadedMd5 -or $downloadedMd5 -ne $expectedMd5) {
             Write-Host "失败 (MD5 不匹配)" -ForegroundColor Red
-            $syncFailureDetails += "${file}: MD5 不匹配 (期望 MD5 $expectedMd5，实际 MD5 $downloadedMd5)"
             Remove-Item $tmpFile -Force -ErrorAction SilentlyContinue
             continue
         }
@@ -258,15 +238,12 @@ Function Sync-LatestFiles {
         Write-Host "完成" -ForegroundColor Green
     }
 
-    Write-SyncFailureList
-
     # 自更新后重载执行, 保证本次修复立即生效 (与 testnet.sh exec 自重载语义一致)
     if ($selfUpdated) {
         Write-Host "管理脚本已完成自我更新，正在重新加载执行..." -ForegroundColor Green
         & $PSCommandPath @InvokeArgs
         exit $LASTEXITCODE
     }
-    return $syncFailureDetails.Count
 }
 
 # 检查并自动生成 SSL 自签名证书
@@ -364,76 +341,14 @@ Function Get-DockerCompose {
     return $null
 }
 
-# 收紧 .env 文件权限为仅当前属主可读写 ACL:
-# .env 包含 DB_ROOT_PASSWORD / REDIS_PASSWORD / JWT_SECRET / TESTNET_CLIENT_SECRET /
-# TESTNET_MCP_API_KEY / ADMIN_INIT_PASSWORD 等核心密钥,
-# 默认继承父目录 ACL 会允许同机其他本地用户 (如 Users / Everyone) 读取。
-# 对已存在且权限过宽的 .env 就地收紧并输出提示, 已收紧时静默通过。
-Function Protect-EnvFile {
-    param(
-        [string]$Path = ".env",
-        [switch]$Quiet
-    )
-    if (-not (Test-Path -LiteralPath $Path)) { return }
-
-    if ($env:OS -ne "Windows_NT") {
-        try {
-            & chmod 600 $Path 2>$null
-        } catch {}
-        return
-    }
-
-    try {
-        $item = Get-Item -LiteralPath $Path -ErrorAction Stop
-        $acl = Get-Acl -LiteralPath $item.FullName -ErrorAction Stop
-        $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-
-        $hasBroadAccess = -not $acl.AreAccessRulesProtected
-        if (-not $hasBroadAccess) {
-            foreach ($rule in $acl.Access) {
-                $ruleSid = $null
-                try {
-                    $ruleSid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier])
-                } catch {}
-                if ($null -eq $ruleSid -or $ruleSid -ne $currentUser) {
-                    $hasBroadAccess = $true
-                    break
-                }
-            }
-        }
-
-        if ($hasBroadAccess) {
-            $acl.SetAccessRuleProtection($true, $false)
-            foreach ($rule in @($acl.Access)) {
-                $acl.PurgeAccessRules($rule.IdentityReference)
-            }
-            $ownerRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-                $currentUser,
-                [System.Security.AccessControl.FileSystemRights]::FullControl,
-                [System.Security.AccessControl.InheritanceFlags]::None,
-                [System.Security.AccessControl.PropagationFlags]::None,
-                [System.Security.AccessControl.AccessControlType]::Allow
-            )
-            $acl.SetAccessRule($ownerRule)
-            Set-Acl -LiteralPath $item.FullName -AclObject $acl -ErrorAction Stop
-            if (-not $Quiet) {
-                Write-Host "检测到 $Path 权限过宽 (存在继承或非属主访问规则)，已自动收紧为仅当前属主可读写 ACL。" -ForegroundColor Yellow
-            }
-        }
-    } catch {
-        Write-Host "警告: 无法收紧 $Path 的 Windows ACL ($($_.Exception.Message))，请手动限制为仅当前用户可访问 (icacls $Path /inheritance:r /grant:r ${env:USERNAME}:F)。" -ForegroundColor Yellow
-    }
-}
-
 # 加载并修正 .env 环境变量
 Function Load-EnvVars {
     param([string]$Action)
     if (Test-Path .env) {
-        Protect-EnvFile -Path ".env"
         $lines = Get-Content .env
         $hasRedisPassword = $false
         $hasMcpApiKey = $false
-
+        
         foreach ($line in $lines) {
             if ($line -match "^REDIS_PASSWORD=(.+)") {
                 $hasRedisPassword = $true
@@ -446,12 +361,6 @@ Function Load-EnvVars {
             }
             if ($line -match "^DB_ROOT_PASSWORD=(.*)") {
                 $env:DB_ROOT_PASSWORD = $matches[1].Trim().Trim('"').Trim("'")
-            }
-            if ($line -match "^POSTGRES_DB=(.*)") {
-                # 目标库名与 Linux 侧同口径 (compose 默认 testnet): .env 显式值优先,
-                # 空值不得覆盖缺省 (TESTNET-3894)。注意不能直接赋值空串, 否则下游回退失效。
-                $envDbName = $matches[1].Trim().Trim('"').Trim("'")
-                if ($envDbName) { $env:POSTGRES_DB = $envDbName }
             }
             if ($line -match "^TESTNET_VERSION=(.*)") {
                 $env:TESTNET_VERSION = $matches[1].Trim().Trim('"').Trim("'")
@@ -478,9 +387,6 @@ Function Load-EnvVars {
             }
             Write-Host "已成功生成并写入 TESTNET_MCP_API_KEY." -ForegroundColor Green
         }
-
-
-        Protect-EnvFile -Path ".env"
 
         if ([string]::IsNullOrEmpty($env:DOCKER_REGISTRY)) {
             $env:DOCKER_REGISTRY = "testnet0/"
@@ -594,14 +500,8 @@ Function Wait-ForHealth {
     Write-Host ""
     if ($healthy) {
         Write-Host "[√] TestNet 核心服务已成功初始化并就绪。" -ForegroundColor Green
-        return $true
     } else {
-        # fail-closed (TESTNET-1693): 核心服务未就绪必须返回 $false, 由 install 分支中止安装。
-        # 曾仅打黄色提示后继续打印 "TestNet installed successfully!", 错误 DB 口令导致
-        # server 持续 starting 时用户误以为安装成功, 实际代理/入口全不可用。
-        Write-Host "错误: 核心服务未就绪 — TestNet server 在 $maxAttempts 次探测后仍未 healthy。" -ForegroundColor Red
-        Write-Host "请检查 .env 中 DB_ROOT_PASSWORD 是否正确, 或查看 'docker logs testnet-server'。" -ForegroundColor Yellow
-        return $false
+        Write-Host "服务已启动，后台正继续加载数据库与配置..." -ForegroundColor Yellow
     }
 }
 
@@ -686,13 +586,10 @@ switch ($action) {
                 "TESTNET_VERSION=$script:Version",
                 "TESTNET_NODE_NAME=$defaultNodeName"
             )
-            New-Item -ItemType File -Path .env -Force | Out-Null
-            Protect-EnvFile -Path ".env" -Quiet
             Set-Content -Path .env -Value $envLines
             Write-Host "New secrets and version generated." -ForegroundColor Green
         } else {
             Write-Host "Using existing .env configuration." -ForegroundColor Cyan
-            Protect-EnvFile -Path ".env"
             $content = Get-Content .env
             
             # 更新 DOCKER_REGISTRY
@@ -717,19 +614,8 @@ switch ($action) {
                 $content += "TESTNET_NODE_NAME=$defaultNodeName"
                 Write-Host "Added TESTNET_NODE_NAME to .env ($defaultNodeName)." -ForegroundColor Green
             }
-            # 补全 REDIS_PASSWORD (compose 已将 REDIS_PASSWORD 设为必填变量 ${REDIS_PASSWORD:?}, 旧 .env 为空时
-            # docker compose 会在插值阶段直接失败; install 不经过 Load-EnvVars, 与 testnet.sh 的 install 分支对齐)
-            if (-not ($content -match '^REDIS_PASSWORD=[\s]*[^''"\s]')) {
-                $newRedisPass = Generate-RandomString 32
-                if ($content -match "^REDIS_PASSWORD=") {
-                    $content = $content -replace "^REDIS_PASSWORD=.*", "REDIS_PASSWORD=$newRedisPass"
-                } else {
-                    $content += "REDIS_PASSWORD=$newRedisPass"
-                }
-                Write-Host "Added/refreshed REDIS_PASSWORD to .env." -ForegroundColor Green
-            }
-            # 补全 TESTNET_MCP_API_KEY (标量安全判定: $content 为行数组, 直接 -notmatch 会返回不匹配行数组恒真)
-            if (-not ($content -match '^TESTNET_MCP_API_KEY=\s*[''"]?\s*[^''"\s]')) {
+            # 补全 TESTNET_MCP_API_KEY
+            if ($content -notmatch "^TESTNET_MCP_API_KEY=(.+)") {
                 $newMcpKey = Generate-RandomString 32
                 if ($content -match "^TESTNET_MCP_API_KEY=") {
                     $content = $content -replace "^TESTNET_MCP_API_KEY=.*", "TESTNET_MCP_API_KEY=$newMcpKey"
@@ -748,7 +634,6 @@ switch ($action) {
             }
             Set-Content .env -Value $content
         }
-        Protect-EnvFile -Path ".env"
         
         $env:DOCKER_REGISTRY = $selectedRegistry
         if ($env:DOCKER_REGISTRY -eq "testnet0/") {
@@ -779,13 +664,8 @@ switch ($action) {
             }
         }
         
-        # fail-closed (TESTNET-1693): 核心服务未就绪时 Wait-ForHealth 返回 $false,
-        # 此处必须立即中止安装, 禁止继续打印 "TestNet installed successfully!"。
-        if (-not (Wait-ForHealth)) {
-            Write-Host "错误: 核心服务未就绪，安装中止。" -ForegroundColor Red
-            exit 1
-        }
-
+        Wait-ForHealth
+        
         $hostIp = Get-HostIP
         Write-Host "TestNet installed successfully!" -ForegroundColor Green
         Write-Host "Access URL:" -ForegroundColor Cyan
@@ -827,12 +707,7 @@ switch ($action) {
 
         # 总是检查并同步部署文件与管理脚本 (按 MD5 增量, 已是最新则跳过);
         # testnet.ps1 自更新后重载执行, 保证修复可经 update 下发到 Windows 部署
-        $syncFailures = Sync-LatestFiles -InvokeArgs $args
-        if ($syncFailures -gt 0) {
-            Write-Host "错误: 有 $syncFailures 个配置文件同步失败 (详见上方失败清单)，中止升级。" -ForegroundColor Red
-            Write-Host "拒绝在旧脚本/配置上报告升级成功；请按期望/实际 MD5 排查后重试。" -ForegroundColor Yellow
-            exit 1
-        }
+        Sync-LatestFiles -InvokeArgs $args
 
         Load-EnvVars -Action "update" # 同步后再次加载可能被修改的环境变量
 
@@ -846,7 +721,6 @@ switch ($action) {
             $content += "TESTNET_VERSION=$script:Version"
         }
         Set-Content .env -Value $content
-        Protect-EnvFile -Path ".env"
 
         Write-Host "正在拉取最新 Docker 镜像..." -ForegroundColor Cyan
         Invoke-Expression "$dockerComposeCmd pull"
@@ -872,7 +746,6 @@ switch ($action) {
     }
     "reset-password" {
         Load-EnvVars -Action "reset-password"
-        Protect-EnvFile -Path ".env"
         
         $defaultPass = "Admin@123456"
         # BCrypt hash for "Admin@123456" (Spring Boot BCryptPasswordEncoder, 10 rounds).
@@ -904,11 +777,7 @@ switch ($action) {
             Write-Host "正在通过数据库重置密码..." -ForegroundColor Cyan
             $sql = "UPDATE sys_user SET password = '$realHash' WHERE username = 'admin';"
             $dbUser = if ($env:DB_USERNAME) { $env:DB_USERNAME } else { "testnet" }
-            # 目标库必须与 compose 同口径 (${POSTGRES_DB:-testnet}): 旧版硬编码 testnet
-            # 在默认 compose 下必然报 database "testnet" does not exist, Windows 紧急恢复通道失效 (TESTNET-3894)。
-            $dbName = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } else { "testnet" }
-            Write-Host "目标数据库: $dbName" -ForegroundColor Cyan
-            & docker exec -i -e PGPASSWORD="$($env:DB_ROOT_PASSWORD)" testnet-db psql -U "$dbUser" -d "$dbName" -c "$sql"
+            & docker exec -i -e PGPASSWORD="$($env:DB_ROOT_PASSWORD)" testnet-db psql -U "$dbUser" -d testnet -c "$sql"
             
             if ($LASTEXITCODE -eq 0) {
                 Write-Host "密码重置成功！" -ForegroundColor Green

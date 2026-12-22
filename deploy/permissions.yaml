@@ -2,7 +2,9 @@
 # TestNet 权限种子单一真相源 (Single Source of Truth)
 #
 # 本文件是角色 / 权限 / 默认绑定的唯一权威定义。
-# deploy/testnet-pg.sql 的 PERMISSION-SEED 锚点区由 scripts/gen-permissions.py 从本文件生成,
+# deploy/testnet-pg.sql (生产种子) 与
+# testnet-server/src/test/resources/sql/h2-schema.sql (测试种子)
+# 的 PERMISSION-SEED 锚点区均由 scripts/gen-permissions.py 从本文件生成,
 # 严禁手工编辑锚点区内容; 变更权限请修改本文件后运行:
 #
 #     python3 scripts/gen-permissions.py          # 生成写回
@@ -11,14 +13,14 @@
 # 字段说明:
 #   roles.{id,code,name,description,sort_order,status}  角色 (sys_role)
 #   permissions.{id,code,name,type,path,menu_id}        权限 (sys_permission)
-#     id      生产语义 id (pg 方言直接使用, 下游引用不断裂)
+#     id      生产语义 id (pg 方言直接使用, 下游引用不断裂; H2 方言按 900+ 重新编号)
 #     type    MENU / BUTTON / null (沿用生产现状)
 #     status / create_by  仅在偏离默认值 (ACTIVE / admin) 时显式写出
 #   bindings: 各角色默认绑定 (语义化声明)
 #     admin      = all                                    role 1 全量
 #     maintainer = menus-plus-nonsystem-buttons-and-dept
 #                 role 2 语义规则: 全部 MENU + 非系统按钮 + 部门查看/编辑
-#     user.explicit           role 3 显式清单 (驱动 pg 方言 + 契约测试)
+#     user.explicit           role 3 显式清单 (H2 现状提取, 驱动 H2 种子与契约测试)
 #     user.pg_legacy_patterns role 3 生产 LIKE 模式语义 (保真冻结, 驱动 pg 方言)
 # ══════════════════════════════════════════════════════════════════
 
@@ -44,7 +46,6 @@ permissions:
   - { id: 'menu-036', code: 'asset:web', name: 'Web资产', type: 'MENU', menu_id: 'menu-030' }
   - { id: 'menu-037', code: 'asset:api', name: 'API', type: 'MENU', menu_id: 'menu-030' }
   - { id: 'menu-038', code: 'asset:vul', name: '漏洞', type: 'MENU', menu_id: 'menu-030' }
-  - { id: 'menu-039', code: 'asset:app', name: 'APP/小程序', type: 'MENU', menu_id: 'menu-030' }
   - { id: 'menu-041', code: 'asset:config:tag', name: '标签字典', type: 'MENU', menu_id: 'menu-040' }
   - { id: 'menu-042', code: 'asset:config:auto-tag', name: '自动打标', type: 'MENU', menu_id: 'menu-040' }
   - { id: 'menu-043', code: 'asset:config:ownership', name: '归属映射', type: 'MENU', menu_id: 'menu-040' }
@@ -54,7 +55,6 @@ permissions:
   - { id: 'menu-047', code: 'asset:config:vul-type', name: '漏洞类型', type: 'MENU', menu_id: 'menu-040' }
   - { id: 'menu-048', code: 'asset:config:history-cleanup', name: '历史清理', type: 'MENU', menu_id: 'menu-040' }
   - { id: 'menu-049', code: 'asset:config:custom-field', name: '自定义字段', type: 'MENU', menu_id: 'menu-040' }
-  - { id: 'menu-097', code: 'asset:config:test-scope', name: '测试授权边界', type: 'MENU', menu_id: 'menu-040' }
   - { id: 'menu-051', code: 'search:query', name: '搜索', type: 'MENU', menu_id: 'menu-050' }
   - { id: 'menu-052', code: 'search:engine', name: '测绘配置', type: 'MENU', menu_id: 'menu-050' }
   - { id: 'menu-053', code: 'search:syntax', name: '语法配置', type: 'MENU', menu_id: 'menu-050', status: 'INACTIVE' }
@@ -70,7 +70,6 @@ permissions:
   - { id: 'menu-093', code: 'system:dept', name: '部门管理', type: 'MENU', menu_id: 'menu-090' }
   - { id: 'menu-094', code: 'system:permission', name: '权限配置', type: 'MENU', menu_id: 'menu-090' }
   - { id: 'menu-095', code: 'system:config', name: '系统配置', type: 'MENU', menu_id: 'menu-090' }
-  - { id: 'menu-098', code: 'system:notification-channel', name: '通知渠道管理', type: 'MENU', menu_id: 'menu-090' }
   - { id: 'menu-096', code: 'system:license', name: '授权管理', type: 'MENU', menu_id: 'menu-090' }
   - { id: '102', code: 'system:user:view', name: '查看用户', type: 'BUTTON', menu_id: 'menu-091' }
   - { id: '103', code: 'system:user:edit', name: '编辑用户', type: 'BUTTON', menu_id: 'menu-091' }
@@ -82,10 +81,6 @@ permissions:
   - { id: '143', code: 'system:permission:edit', name: '编辑权限', type: 'BUTTON', menu_id: 'menu-094' }
   - { id: '152', code: 'system:config:view', name: '查看配置', type: 'BUTTON', menu_id: 'menu-095' }
   - { id: '153', code: 'system:config:edit', name: '编辑配置', type: 'BUTTON', menu_id: 'menu-095' }
-  - { id: '154', code: 'notification:channel:view', name: '查看通知渠道', type: 'BUTTON', menu_id: 'menu-098' }
-  - { id: '155', code: 'notification:channel:edit', name: '管理通知渠道', type: 'BUTTON', menu_id: 'menu-098' }
-  - { id: 'btn-129', code: 'system:history-cleanup:manage', name: '管理全局历史清理', type: 'BUTTON', menu_id: 'menu-095' }
-  - { id: '161', code: 'system:license:manage', name: '管理授权', type: 'BUTTON', menu_id: 'menu-096' }
   - { id: '1002', code: 'asset:company:view', name: '查看公司', type: null, menu_id: 'menu-031' }
   - { id: '1003', code: 'asset:company:edit', name: '编辑公司', type: null, menu_id: 'menu-031' }
   - { id: '1004', code: 'asset:company:export', name: '导出公司', type: null, menu_id: 'menu-031' }
@@ -108,10 +103,6 @@ permissions:
   - { id: '1063', code: 'asset:api:edit', name: '编辑API', type: null, menu_id: 'menu-037' }
   - { id: '1064', code: 'asset:api:export', name: '导出API', type: null, menu_id: 'menu-037' }
   - { id: '10005', code: 'asset:api:import', name: '导入API', type: null, menu_id: 'menu-037' }
-  - { id: '1082', code: 'asset:app:view', name: '查看APP', type: null, menu_id: 'menu-039' }
-  - { id: '1083', code: 'asset:app:edit', name: '编辑APP', type: null, menu_id: 'menu-039' }
-  - { id: '1084', code: 'asset:app:export', name: '导出APP', type: null, menu_id: 'menu-039' }
-  - { id: '10007', code: 'asset:app:import', name: '导入APP', type: null, menu_id: 'menu-039' }
   - { id: '1072', code: 'asset:vul:view', name: '查看漏洞', type: null, menu_id: 'menu-038' }
   - { id: '1073', code: 'asset:vul:edit', name: '编辑漏洞', type: null, menu_id: 'menu-038' }
   - { id: '1074', code: 'asset:vul:export', name: '导出漏洞', type: null, menu_id: 'menu-038' }
@@ -136,8 +127,6 @@ permissions:
   - { id: '2073', code: 'asset:config:history-cleanup:edit', name: '编辑配置', type: null, menu_id: 'menu-048' }
   - { id: '2074', code: 'asset:config:custom-field:view', name: '查看自定义字段', type: null, menu_id: 'menu-049' }
   - { id: '2075', code: 'asset:config:custom-field:edit', name: '编辑自定义字段', type: null, menu_id: 'menu-049' }
-  - { id: '2076', code: 'asset:config:test-scope:view', name: '查看测试授权边界', type: null, menu_id: 'menu-097' }
-  - { id: '2077', code: 'asset:config:test-scope:edit', name: '编辑测试授权边界', type: null, menu_id: 'menu-097' }
   - { id: 'btn-107', code: 'asset:stats:view', name: '查看统计', type: 'BUTTON', menu_id: 'menu-030' }
   - { id: 'btn-101', code: 'asset:company:import', name: '导入公司', type: 'BUTTON', menu_id: 'menu-031' }
   - { id: 'btn-102', code: 'asset:domain:import', name: '导入主域名', type: 'BUTTON', menu_id: 'menu-032' }
@@ -194,25 +183,17 @@ permissions:
   - { id: 'perm-http-002', code: 'http-record:export', name: '导出HAR流量文件', type: 'BUTTON', menu_id: 'perm-http-001', create_by: 'system' }
   - { id: 'perm-http-003', code: 'http-record:delete', name: '删除HTTP流量记录', type: 'BUTTON', menu_id: 'perm-http-001', create_by: 'system' }
   - { id: 'perm-http-004', code: 'http-record:relay', name: '发起HTTP中继请求', type: 'BUTTON', menu_id: 'perm-http-001', create_by: 'system' }
-  - { id: 'perm-integration-001', code: 'integration:snapshot:view', name: '导出集成资产快照', type: 'BUTTON', menu_id: '', create_by: 'system' }
-  - { id: 'perm-integration-002', code: 'integration:writeback:edit', name: '集成批量写回', type: 'BUTTON', menu_id: '', create_by: 'system' }
-  - { id: 'perm-integration-003', code: 'integration:webhook:view', name: '查看集成Webhook', type: 'BUTTON', menu_id: '', create_by: 'system' }
-  - { id: 'perm-integration-004', code: 'integration:webhook:edit', name: '管理集成Webhook', type: 'BUTTON', menu_id: '', create_by: 'system' }
-  - { id: 'perm-integration-005', code: 'integration:probe:execute', name: '发起定向探测代理请求', type: 'BUTTON', menu_id: '', create_by: 'system' }
-  - { id: 'perm-integration-006', code: 'integration:probe:view', name: '查看定向探测审计', type: 'BUTTON', menu_id: '', create_by: 'system' }
+
 bindings:
   admin: all
   maintainer:
     rule: menus-plus-nonsystem-buttons-and-dept
   user:
-    # role 3 显式清单 (由 pg 4.3 LIKE 模式映射到显式权限码派生)
+    # H2 现状 role 3 显式清单 (第 12/13 轮补丁后最终态 ∩ 生产权限集)
     explicit:
       - 'asset'
       - 'asset:api'
       - 'asset:api:view'
-      - 'asset:app'
-      - 'asset:app:view'
-      - 'asset:app:edit'
       - 'asset:company'
       - 'asset:company:view'
       - 'asset:domain'
@@ -252,7 +233,6 @@ bindings:
       - { like: 'asset:port' }
       - { like: 'asset:web' }
       - { like: 'asset:api' }
-      - { like: 'asset:app' }
       - { like: 'asset:vul' }
       - { eq: 'search', comment: '空间测绘' }
       - { like: 'search:%' }

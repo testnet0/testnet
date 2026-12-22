@@ -83,7 +83,7 @@ docker run -d ...  # Use original startup command
 | **Configuration File** | `.env` | 🔴 Must backup |
 | **License File** | `license/server/` | 🔴 Must backup |
 | **SSL Certificates** | `certs/` | 🟡 Recommended |
-| **Uploaded Files** | Docker volume `serveruploads` (mounted at `/app/uploads`) | 🟡 Recommended |
+| **Uploaded Files** | `testnet-server/uploads/` | 🟡 Recommended |
 
 ### Backing Up the Database
 

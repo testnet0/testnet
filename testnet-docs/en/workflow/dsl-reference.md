@@ -13,7 +13,7 @@ TestNet standardizes all security tools and automated pipelines using **vNext DS
 
 1. **Type Isolation & Unified Registry**: Every DSL file must explicitly declare `kind: Tool` or `kind: Workflow` at the root;
 2. **No Explicit Edges**: DAG topology is determined naturally via `dependsOn` declarations and data-flow parameter mapping (`inputs.*.from`);
-3. **Dynamic Expression Engine**: Supports real-time side-effect-free DSL expression evaluation in step parameters or conditional branches (`when`) (e.g., `size(outputs) > 0`).
+3. **Dynamic Expression Engine**: Supports real-time Aviator expression evaluation in step parameters or conditional branches (`when`) (e.g., `size(outputs) > 0`).
 
 ---
 
@@ -203,7 +203,7 @@ spec:
 | Field | Description |
 |-------|-------------|
 | `dependsOn.nodes` | List of upstream node IDs |
-| `dependsOn.policy` | Strategy: `ALL_SUCCESS` (default, all must succeed), `ALL_DONE` (run when all finish), `ANY_SUCCESS` (run when any succeeds), `ANY_DONE` (run when any finishes), `EXPRESSION` (custom DSL expression via `dependsOn.expression`) |
+| `dependsOn.policy` | Strategy: `ALL_SUCCESS` (default, all must succeed), `ALL_DONE` (run when all finish), `ANY_SUCCESS` (run when any succeeds), `ANY_DONE` (run when any finishes), `EXPRESSION` (custom Aviator expression via `dependsOn.expression`) |
 
 ### Input Binding (`inputs.*.from`)
 
@@ -214,7 +214,7 @@ spec:
 
 ### Conditional Execution (`when`)
 
-Nodes support built-in DSL expressions for conditional execution:
+Nodes support Aviator expressions for conditional execution:
 
 ```yaml
 nodes:

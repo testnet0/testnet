@@ -66,7 +66,7 @@ External AI agents can invoke relay capabilities through the following facade to
 | `testnet_http(action="relay")` | Execute a single HTTP request and persist it to the audit log | `method`, `url`, `headers`, `body`, `format`, `grep_regex` |
 | `testnet_web_recon(action="browser_fetch")` | Server-side page fetch with DOM, forms, links, scripts, and frontend framework fingerprints | `url`, `extract`, `timeout`, `headers` |
 | `testnet_http(action="batch")` | High-concurrency path/parameter probing (supports `{{FUZZ}}` placeholders) | `base_url`+`paths`, or `urls`, or `url_pattern`+`payloads`; `concurrency`, `timeout`, `filter_status` |
-| `testnet_http(action="view_body")` | Chunked viewer for stored bodies (`part=res` response by default, `part=req` request) | `record_id`, `part`, `offset`, `limit`, `grep_regex` |
+| `testnet_http(action="view_body")` | Chunked viewer for full stored response bodies | `record_id`, `offset`, `limit`, `grep_regex` |
 | `testnet_http(action="diff")` | Structured JSON difference between two responses | `record_id_a`+`record_id_b`, or `request_a`+`request_b` |
 | `testnet_http(action="list_records")` | Paginated search over traffic records by project/asset scope | `project_id`, `asset_id`, `method`, `keyword`, `page_no`, `page_size` |
 | `testnet_http(action="get_record")` | Read full request/response details of one record (large bodies are inlined in chunks) | `record_id` |

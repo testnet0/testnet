@@ -6,13 +6,7 @@
 # 1. 确保工作目录始终为脚本所在目录 (支持从任意路径执行)
 # SELF_PATH 固化为绝对路径: sync_latest_files 自更新后 exec bash "$0" 需要在
 # 工作目录已切换的上下文中仍能找到自身 (相对路径调用时 "$0" 会失配)
-# 解析必须可移植: `readlink -f` 属 GNU 扩展, BSD/精简 readlink 不支持时命令失败,
-# 旧写法 `|| exit 1` 会在任何提示输出之前静默退出, 后面按 uname 的 Darwin 分支永不执行
-# (TESTNET-4225)。故失败时回退到 POSIX 的 cd dirname + pwd -P。
-SELF_PATH="$(readlink -f "$0" 2>/dev/null)" || SELF_PATH=""
-if [ -z "$SELF_PATH" ]; then
-    SELF_PATH="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
-fi
+SELF_PATH="$(readlink -f "$0")" || exit 1
 cd "$(dirname "$SELF_PATH")" || exit 1
 
 # 版本号: 优先从同目录 version.yml 读取 (与部署清单保持一致), 读不到再回退默认值
@@ -26,11 +20,6 @@ if [ -f "version.yml" ]; then
 fi
 VERSION_URL=""
 DOWNLOAD_BASE_URL=""
-# CNB 与 GitHub 双 raw 基址: 可由环境变量覆盖, 便于内网镜像 / 离线验证。
-CNB_BASE_URL="${CNB_BASE_URL:-https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy}"
-GITHUB_BASE_URL="${GITHUB_BASE_URL:-https://raw.githubusercontent.com/testnet0/testnet/main/deploy}"
-# 主源失败时的备用源 (由 detect_sources / 手动选源填充)。
-FALLBACK_BASE_URL=""
 SELECTED_REGISTRY_URL="testnet0/"
 OS_TYPE=$(uname)
 
@@ -41,106 +30,36 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 
-# 限时探测: 输出 "<状态码> <耗时毫秒>", 供 CNB / GitHub 双源测速择优。
-probe_url_timed() {
-    local url="$1" status elapsed_ms
-    if command -v curl >/dev/null 2>&1; then
-        local result
-        result=$(curl -o /dev/null -s -w "%{http_code} %{time_total}" --connect-timeout 2 -m 5 "$url") || result="000 5.000"
-        status="${result%% *}"
-        elapsed_ms=$(awk -v t="${result##* }" 'BEGIN{printf "%d", t*1000}')
-    elif command -v wget >/dev/null 2>&1; then
-        local start end
-        start=$(date +%s%N 2>/dev/null); [ -n "$start" ] || start=0
-        wget --spider --timeout=2 --tries=1 "$url" >/dev/null 2>&1 && status="200" || status="000"
-        end=$(date +%s%N 2>/dev/null); [ -n "$end" ] || end=0
-        if [ "$start" != "0" ] && [ "$end" -ge "$start" ]; then
-            elapsed_ms=$(( (end - start) / 1000000 ))
-        else
-            elapsed_ms=5000
-        fi
-    else
-        status="000"; elapsed_ms=5000
-    fi
-    echo "$status $elapsed_ms"
-}
-
-# 双侧 version.yml 测速择优: 设置 FAST_IS_CNB / FAST_BASE / SLOW_BASE 及可达性/耗时。
-# 双侧可达取更快者; 仅一侧可达取该侧; 均不可达时取较快者, 由下载阶段的回退兜底。
-select_fastest_base() {
-    local cnb_res github_res
-    cnb_res=$(probe_url_timed "$CNB_BASE_URL/version.yml")
-    github_res=$(probe_url_timed "$GITHUB_BASE_URL/version.yml")
-    CNB_STATUS="${cnb_res%% *}"; CNB_MS="${cnb_res##* }"
-    GITHUB_STATUS="${github_res%% *}"; GITHUB_MS="${github_res##* }"
-    case "$CNB_STATUS" in 200|301|302) CNB_REACHABLE=true ;; *) CNB_REACHABLE=false ;; esac
-    case "$GITHUB_STATUS" in 200|301|302) GITHUB_REACHABLE=true ;; *) GITHUB_REACHABLE=false ;; esac
-
-    if $CNB_REACHABLE && $GITHUB_REACHABLE; then
-        if [ "$GITHUB_MS" -lt "$CNB_MS" ]; then
-            FAST_IS_CNB=false; FAST_BASE="$GITHUB_BASE_URL"; SLOW_BASE="$CNB_BASE_URL"
-        else
-            FAST_IS_CNB=true; FAST_BASE="$CNB_BASE_URL"; SLOW_BASE="$GITHUB_BASE_URL"
-        fi
-    elif $CNB_REACHABLE; then
-        FAST_IS_CNB=true; FAST_BASE="$CNB_BASE_URL"; SLOW_BASE="$GITHUB_BASE_URL"
-    elif $GITHUB_REACHABLE; then
-        FAST_IS_CNB=false; FAST_BASE="$GITHUB_BASE_URL"; SLOW_BASE="$CNB_BASE_URL"
-    else
-        if [ "$GITHUB_MS" -lt "$CNB_MS" ]; then
-            FAST_IS_CNB=false; FAST_BASE="$GITHUB_BASE_URL"; SLOW_BASE="$CNB_BASE_URL"
-        else
-            FAST_IS_CNB=true; FAST_BASE="$CNB_BASE_URL"; SLOW_BASE="$GITHUB_BASE_URL"
-        fi
-    fi
-}
-
-# 从主 URL 下载, 失败/内容异常时自动切到回退 URL (两者都传空则直接失败)。
-fetch_file_with_fallback() {
-    local primary="$1" fallback="$2" out="$3" url
-    for url in "$primary" "$fallback"; do
-        [ -n "$url" ] || continue
-        rm -f "$out"
-        if command -v curl >/dev/null 2>&1; then
-            curl -s -L --connect-timeout 5 -m 10 "$url" -o "$out"
-        elif command -v wget >/dev/null 2>&1; then
-            wget -qO "$out" --timeout=5 -t 2 "$url"
-        else
-            return 1
-        fi
-        if [ -s "$out" ] && ! grep -qE '^\{|^<html|^<!DOCTYPE|^404:' "$out"; then
-            return 0
-        fi
-    done
-    return 1
-}
-
-# 探测最优下载源和镜像源 (自动路径): 按 CNB / GitHub 可达性与耗时择优, 另一侧留作回退。
+# 探测最优下载源和镜像源
 detect_sources() {
+    local CNB_BASE_URL="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy"
+    local GITHUB_BASE_URL="https://raw.githubusercontent.com/testnet0/testnet/main/deploy"
+    
     echo -e "${CYAN}正在测试网络环境...${NC}"
-    echo -n -e "  - 探测 CNB / GitHub 下载节点 ... "
-    select_fastest_base
-    if $CNB_REACHABLE && $GITHUB_REACHABLE; then
-        echo -e "${GREEN}双侧可达 (CNB ${CNB_MS}ms / GitHub ${GITHUB_MS}ms)，按耗时择优${NC}"
-    elif $CNB_REACHABLE; then
-        echo -e "${GREEN}CNB 可达 (${CNB_MS}ms)，GitHub 不可达${NC}"
-    elif $GITHUB_REACHABLE; then
-        echo -e "${GREEN}GitHub 可达 (${GITHUB_MS}ms)，CNB 不可达${NC}"
-    else
-        echo -e "${YELLOW}双侧均不可达，将按较快一侧尝试${NC}"
+    echo -n -e "  - 探测 CNB 国内节点 (cnb.cool) ... "
+    
+    local cnb_status=""
+    if command -v curl >/dev/null 2>&1; then
+        cnb_status=$(curl -o /dev/null -s -w "%{http_code}" --connect-timeout 3 -m 5 "$CNB_BASE_URL/version.yml")
+    elif command -v wget >/dev/null 2>&1; then
+        cnb_status=$(wget --spider --timeout=3 --tries=1 "$CNB_BASE_URL/version.yml" >/dev/null 2>&1 && echo "200" || echo "000")
     fi
 
-    # 镜像源与下载源保持一致: CNB raw 配阿里云, GitHub raw 配 DockerHub。
-    if $FAST_IS_CNB; then
+    if [ "$cnb_status" = "200" ]; then
+        echo -e "${GREEN}连通正常 (HTTP 200)${NC}"
         PROBED_CHOICE="2"
         PROBED_DESC="阿里云 (Alibaba Cloud - 中国加速)"
+        DOWNLOAD_BASE_URL="$CNB_BASE_URL"
+        VERSION_URL="$CNB_BASE_URL/version.yml"
+        SELECTED_REGISTRY_URL="registry.cn-hangzhou.aliyuncs.com/testnet0/"
     else
+        echo -e "${YELLOW}连接较慢或不可达${NC}"
         PROBED_CHOICE="1"
         PROBED_DESC="DockerHub (Docker Hub 源)"
+        DOWNLOAD_BASE_URL="$GITHUB_BASE_URL"
+        VERSION_URL="$GITHUB_BASE_URL/version.yml"
+        SELECTED_REGISTRY_URL="testnet0/"
     fi
-    DOWNLOAD_BASE_URL="$FAST_BASE"
-    FALLBACK_BASE_URL="$SLOW_BASE"
-    VERSION_URL="$FAST_BASE/version.yml"
     echo -e "${GREEN}[√] 网络探测完成，推荐使用: ${PROBED_CHOICE}) ${PROBED_DESC}${NC}\n"
 }
 
@@ -151,15 +70,12 @@ fetch_latest_version() {
     if [ -z "$VERSION_URL" ]; then
         detect_sources
     fi
-
-    local fallback_version_url=""
-    [ -n "$FALLBACK_BASE_URL" ] && fallback_version_url="$FALLBACK_BASE_URL/version.yml"
-    local tmp_ver
-    tmp_ver=$(mktemp)
-    if fetch_file_with_fallback "$VERSION_URL" "$fallback_version_url" "$tmp_ver"; then
-        remote_version=$(grep -E "^version[:=]" "$tmp_ver" | sed -E 's/^version[:=][[:space:]]*//' | tr -d '\r')
+    
+    if command -v curl >/dev/null 2>&1; then
+        remote_version=$(curl -s -L --connect-timeout 5 -m 10 "$VERSION_URL" | grep -E "^version[:=]" | sed -E 's/^version[:=][[:space:]]*//' | tr -d '\r')
+    elif command -v wget >/dev/null 2>&1; then
+        remote_version=$(wget -qO- --timeout=5 -t 2 "$VERSION_URL" | grep -E "^version[:=]" | sed -E 's/^version[:=][[:space:]]*//' | tr -d '\r')
     fi
-    rm -f "$tmp_ver"
 
     if [ -n "$remote_version" ]; then
         VERSION="$remote_version"
@@ -220,50 +136,25 @@ check_certs() {
     fi
 }
 
-# >>> BEGIN parse_files_to_sync (部署胶水守护按此标记抽取函数做注入自测) >>>
-# 逐行解析版本清单的 files: 段, 结果写入全局数组 FILES_TO_SYNC。
-# 严禁改回 `FILES_TO_SYNC=($(grep ...))`: 未引号命令替换会按 IFS 拆词并做路径名展开,
-# 含空格的文件名被拆成多个元素、含 * 等 glob 字符的文件名被当前目录文件替换,
-# 后续同步循环据此逐个处理即导致配置文件同步列表失真 (OPS-P3)。
-parse_files_to_sync() {
-    FILES_TO_SYNC=()
-    local _line
-    local _in_files=false
-    local _remaining=0
-    while IFS= read -r _line || [ -n "$_line" ]; do
-        if [ "$_in_files" = false ]; then
-            case "$_line" in
-                "files:"*) _in_files=true; _remaining=100 ;;
-            esac
-            continue
-        fi
-        case "$_line" in
-            "  - "*) FILES_TO_SYNC+=("${_line#  - }") ;;
-        esac
-        _remaining=$((_remaining - 1))
-        if [ "$_remaining" -le 0 ]; then
-            _in_files=false
-        fi
-    done < "$1"
-}
-# <<< END parse_files_to_sync <<<
-
 # 同步最新配置文件并执行脚本自更新
 sync_latest_files() {
     echo -e "${CYAN}正在检查配置文件与管理脚本更新...${NC}"
     local tmp_version_file="version.yml.tmp"
-    local fallback_version_url=""
-    [ -n "$FALLBACK_BASE_URL" ] && fallback_version_url="$FALLBACK_BASE_URL/version.yml"
+    
+    if command -v curl >/dev/null 2>&1; then
+        curl -s -L --connect-timeout 5 -m 10 "$VERSION_URL" -o "$tmp_version_file"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$tmp_version_file" --timeout=5 -t 2 "$VERSION_URL"
+    fi
 
-    if ! fetch_file_with_fallback "$VERSION_URL" "$fallback_version_url" "$tmp_version_file"; then
-        echo -e "${YELLOW}警告: 主源与回退源均无法获取远程版本清单，跳过配置文件同步。${NC}"
+    if [ ! -f "$tmp_version_file" ] || grep -qE "^\{|^<html>" "$tmp_version_file"; then
+        echo -e "${YELLOW}警告: 无法获取远程版本清单，跳过配置文件同步。${NC}"
         rm -f "$tmp_version_file"
         return 0
     fi
 
-    # 逐行安全读取: 未引号命令替换会拆词/展开 glob, 含空格文件名须保持单个元素
-    parse_files_to_sync "$tmp_version_file"
-    local files_to_sync=("${FILES_TO_SYNC[@]}")
+    local files_to_sync
+    files_to_sync=($(grep -A 100 "^files:" "$tmp_version_file" | grep "^  -" | sed 's/^  - //'))
 
     if [ ${#files_to_sync[@]} -eq 0 ]; then
         echo -e "${YELLOW}警告: 解析文件列表失败，跳过同步。${NC}"
@@ -330,11 +221,11 @@ sync_latest_files() {
         fi
 
         echo -n -e "  正在拉取 $file ... "
-        local fallback_file_url=""
-        [ -n "$FALLBACK_BASE_URL" ] && fallback_file_url="$FALLBACK_BASE_URL/$file"
         local download_success=false
-        if fetch_file_with_fallback "$DOWNLOAD_BASE_URL/$file" "$fallback_file_url" "${file}.tmp"; then
-            download_success=true
+        if command -v curl >/dev/null 2>&1; then
+            curl -s -L --connect-timeout 5 -m 10 "$DOWNLOAD_BASE_URL/$file" -o "${file}.tmp" && download_success=true
+        elif command -v wget >/dev/null 2>&1; then
+            wget -qO "${file}.tmp" --timeout=5 -t 2 "$DOWNLOAD_BASE_URL/$file" && download_success=true
         fi
 
         if [ "$download_success" = "true" ] && [ -f "${file}.tmp" ] && ! grep -qE "^\{|^<html>" "${file}.tmp"; then
@@ -367,7 +258,6 @@ sync_latest_files() {
 
     # 更新本地 .env 文件中的版本号
     if [ -f .env ]; then
-        secure_env_file .env
         if grep -q "TESTNET_VERSION" .env; then
             if [ "$OS_TYPE" == "Darwin" ]; then
                 sed -i "" "s|TESTNET_VERSION=.*|TESTNET_VERSION=$VERSION|" .env
@@ -377,7 +267,6 @@ sync_latest_files() {
         else
             echo "TESTNET_VERSION=$VERSION" >> .env
         fi
-        secure_env_file .env
     fi
 
     # 如果自身脚本被更新，立即重载执行（自更新能力）
@@ -523,12 +412,7 @@ wait_for_health() {
     if [ "$healthy" = "true" ]; then
         echo -e "${GREEN}[√] TestNet 核心服务已成功初始化并就绪。${NC}"
     else
-        # fail-closed (TESTNET-1693): 核心服务未就绪必须以非 0 返回, 由 install 分支中止安装。
-        # 曾仅打黄色提示后继续打印 "TestNet installed successfully!", 错误 DB 口令导致
-        # server 持续 starting 时用户误以为安装成功, 实际代理/入口全不可用。
-        echo -e "${RED}错误: 核心服务未就绪 — TestNet server 在 ${max_attempts} 次探测后仍未 healthy。${NC}"
-        echo -e "${YELLOW}请检查 .env 中 DB_ROOT_PASSWORD 是否正确, 或查看 'docker logs testnet-server'。${NC}"
-        return 1
+        echo -e "${YELLOW}服务已启动，后台正继续加载数据库与配置...${NC}"
     fi
 
     # web 入口容器健康确认 (依赖 server 就绪后才启动): 不healthy 仅告警不阻断安装,
@@ -602,124 +486,9 @@ check_status() {
     fi
 }
 
-# >>> BEGIN secure_env_file (部署胶水守护按此标记抽取函数做权限收紧动态自测) >>>
-# 收紧 .env 文件权限为仅属主可读写 (0600):
-# .env 包含 DB_ROOT_PASSWORD / REDIS_PASSWORD / JWT_SECRET / TESTNET_CLIENT_SECRET /
-# TESTNET_MCP_API_KEY / ADMIN_INIT_PASSWORD 等核心密钥,
-# 默认 umask 022 落盘为 0644 会被同机任意本地用户直接读取 (参照 deploy/gen-certs.sh 对私钥的做法)。
-# 对既有权限过宽 (如 0644) 的 .env 就地收紧并输出提示, 已是 600 时静默通过。
-secure_env_file() {
-    local env_file="${1:-.env}"
-    [ -f "$env_file" ] || return 0
-
-    local current_mode=""
-    if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
-        current_mode=$(stat -f '%Lp' "$env_file" 2>/dev/null || true)
-    else
-        current_mode=$(stat -c '%a' "$env_file" 2>/dev/null || true)
-    fi
-
-    if [ "$current_mode" != "600" ] && [ "$current_mode" != "0600" ]; then
-        if chmod 600 "$env_file" 2>/dev/null; then
-            if [ -n "$current_mode" ]; then
-                echo -e "${YELLOW:-}检测到 ${env_file} 权限过宽 (${current_mode})，已自动收紧为 600 (仅属主可读写)。${NC:-}"
-            else
-                echo -e "${YELLOW:-}已将 ${env_file} 权限收紧为 600 (仅属主可读写)。${NC:-}"
-            fi
-        else
-            echo -e "${YELLOW:-}警告: 无法收紧 ${env_file} 权限为 600，请手动执行: chmod 600 ${env_file}${NC:-}"
-        fi
-    fi
-}
-# <<< END secure_env_file <<<
-
-# >>> BEGIN env_file_parse (部署胶水守护按此标记抽取函数做 .env 安全读取/写入动态自测) >>>
-# .env 同时被 docker compose (逐行 KEY=VALUE, 单引号值为字面量不做插值) 与 testnet.sh 消费。
-# 严禁 `set -a; source .env`: 那会把 .env 当 shell 脚本求值, 口令/密钥中的 `$`、反引号、
-# `&`、`;` 会被变量展开、命令替换或当控制符, 轻则服务用错误凭据启动、管理员无法登录,
-# 重则以 root 执行 .env 中写入的越界命令 (TESTNET-4318)。此处改为逐行解析:
-# 仅接受 `[A-Za-z_][A-Za-z0-9_]*=value` (允许 export 前缀), 值只剥去成对的外层引号,
-# 绝不做二次求值; 写入侧对含 shell/compose 元字符的值加单引号 (compose 对单引号值不插值)。
-env_quote_value() {
-    case "$1" in
-        *[!A-Za-z0-9_./:@%+,=-]*)
-            case "$1" in
-                *"'"*) printf '%s' "$1" ;;
-                *) printf "'%s'" "$1" ;;
-            esac
-            ;;
-        *) printf '%s' "$1" ;;
-    esac
-}
-
-env_write_kv() {
-    local key="$1" value="$2" env_file="${3:-.env}"
-    printf '%s=%s\n' "$key" "$(env_quote_value "$value")" >> "$env_file"
-}
-
-env_read_value() {
-    local key="$1" env_file="${2:-.env}"
-    [ -f "$env_file" ] || return 1
-    local line value found=1
-    while IFS= read -r line || [ -n "$line" ]; do
-        line="${line%$'\r'}"
-        line="${line#"${line%%[![:space:]]*}"}"
-        case "$line" in
-            'export '*) line="${line#export }" ; line="${line#"${line%%[![:space:]]*}"}" ;;
-        esac
-        case "$line" in
-            "$key="*) value="${line#*=}"; found=0 ;;
-            *) continue ;;
-        esac
-        case "$value" in
-            \'*\') value="${value#\'}"; value="${value%\'}" ;;
-            \"*\") value="${value#\"}"; value="${value%\"}" ;;
-            *[[:space:]]#*) value="${value%%[[:space:]]#*}" ;;
-        esac
-    done < "$env_file"
-    [ "$found" -eq 0 ] || return 1
-    printf '%s' "$value"
-}
-
-load_env_file() {
-    local env_file="${1:-.env}"
-    [ -f "$env_file" ] || return 0
-    local line key value
-    while IFS= read -r line || [ -n "$line" ]; do
-        line="${line%$'\r'}"
-        line="${line#"${line%%[![:space:]]*}"}"
-        case "$line" in
-            ''|'#'*) continue ;;
-            'export '*)
-                line="${line#export }"
-                line="${line#"${line%%[![:space:]]*}"}"
-                ;;
-        esac
-        case "$line" in
-            [A-Za-z_]*=*) ;;
-            *) continue ;;   # 非 KEY=VALUE 行 (含函数/命令) 一律忽略, 绝不求值
-        esac
-        key="${line%%=*}"
-        value="${line#*=}"
-        case "$key" in
-            *[!A-Za-z0-9_]*) continue ;;
-        esac
-        # 未加引号的值去掉 " #" 起的行尾注释 (与 source / compose 语义对齐); 引号内原样保留
-        case "$value" in
-            \'*\') value="${value#\'}"; value="${value%\'}" ;;
-            \"*\") value="${value#\"}"; value="${value%\"}" ;;
-            *[[:space:]]#*) value="${value%%[[:space:]]#*}" ;;
-        esac
-        export "$key=$value"
-    done < "$env_file"
-}
-# <<< END env_file_parse <<<
-
-# 自动加载环境变量 (逐行安全解析, 禁止把 .env 当 shell 脚本求值)
+# 自动加载环境变量 (采用更健壮的 set -a 导入)
 load_env_vars() {
     if [ -f .env ]; then
-        secure_env_file .env
-
         # 自动补全/修复缺失的 REDIS_PASSWORD (防止 Redis 启动因参数为空崩溃)
         if ! grep -q "^REDIS_PASSWORD=" .env || grep -E -q "^REDIS_PASSWORD=['\"]?['\"]?$" .env; then
             echo -e "${YELLOW}检测到 REDIS_PASSWORD 缺失或为空，正在为您自动生成...${NC}"
@@ -751,12 +520,10 @@ load_env_vars() {
             echo -e "${GREEN}已成功生成并写入 TESTNET_MCP_API_KEY.${NC}"
         fi
 
-
-        secure_env_file .env
-
-        # 逐行解析 KEY=VALUE 后导出: 值不做二次求值, 含 $/&/反引号的口令不会被改写
-        load_env_file .env
-
+        set -a
+        source .env
+        set +a
+        
         export DOCKER_REGISTRY="${DOCKER_REGISTRY:-testnet0/}"
         
         # 根据 DOCKER_REGISTRY 设置 OFFICIAL_REGISTRY (国内阿里云源加速模式下从阿里云拉取 postgres/redis)
@@ -841,70 +608,71 @@ case "$1" in
         check_env "$1"
         check_certs
 
-        # 镜像源选择: 网络探测推荐 + 交互选择 + 超时/非交互自动回退统一由下方单一路径处理。
-        # 历史遗留的 `if [ -n "$SELECTED_REGISTRY" ]` 引导脚本分流已删除 —— 全脚本从未
-        # 为 SELECTED_REGISTRY 赋值 (只有 SELECTED_REGISTRY_URL), 该分支恒为死代码。
-        default_choice="${PROBED_CHOICE:-1}"
-        default_desc="${PROBED_DESC:-DockerHub (Docker Hub 源)}"
-        
-        echo -e "${CYAN}请选择镜像源 (Choose Mirror Source):${NC}"
-        echo -e "网络探测推荐: ${GREEN}${default_choice}) ${default_desc}${NC}"
-        echo "1) DockerHub (Docker Hub 源)"
-        echo "2) 阿里云 (Alibaba Cloud - 中国加速)"
-
-        # 立即排空此前残留的输入 (用户提前敲的回车/字符), 否则下一步 read 会立刻"读到"它,
-        # 表现为"根本没等 10 秒就直接采用了推荐源"
-        drain_pending_input
-        echo -n -e "${YELLOW}请输入选项 [1-2, 默认$default_choice] (10秒内未输入将自动使用推荐源): ${NC}"
-        if read_registry_choice "$default_choice"; then
-            echo -e "${GREEN}[√] 您已手动选择: ${registry_choice}${NC}"
-        elif is_interactive_stdin; then
-            echo -e "${GREEN}[√] 10秒超时未输入，已自动采用推荐源: ${registry_choice}) ${default_desc}${NC}"
+        # 镜像源选择
+        if [ -n "$SELECTED_REGISTRY" ]; then
+            case "$SELECTED_REGISTRY" in
+                2)
+                    REGISTRY_URL="registry.cn-hangzhou.aliyuncs.com/testnet0/"
+                    echo -e "${GREEN}已通过引导脚本自动选择阿里云镜像源。${NC}"
+                    ;;
+                *)
+                    REGISTRY_URL="testnet0/"
+                    echo -e "${GREEN}已通过引导脚本自动选择 DockerHub 默认源。${NC}"
+                    ;;
+            esac
+            SELECTED_REGISTRY_URL="$REGISTRY_URL"
         else
-            echo -e "${GREEN}[√] 非交互环境，已自动采用推荐源: ${registry_choice}) ${default_desc}${NC}"
+            default_choice="${PROBED_CHOICE:-1}"
+            default_desc="${PROBED_DESC:-DockerHub (Docker Hub 源)}"
+            
+            echo -e "${CYAN}请选择镜像源 (Choose Mirror Source):${NC}"
+            echo -e "网络探测推荐: ${GREEN}${default_choice}) ${default_desc}${NC}"
+            echo "1) DockerHub (Docker Hub 源)"
+            echo "2) 阿里云 (Alibaba Cloud - 中国加速)"
+
+            # 立即排空此前残留的输入 (用户提前敲的回车/字符), 否则下一步 read 会立刻"读到"它,
+            # 表现为"根本没等 10 秒就直接采用了推荐源"
+            drain_pending_input
+            echo -n -e "${YELLOW}请输入选项 [1-2, 默认$default_choice] (10秒内未输入将自动使用推荐源): ${NC}"
+            if read_registry_choice "$default_choice"; then
+                echo -e "${GREEN}[√] 您已手动选择: ${registry_choice}${NC}"
+            elif is_interactive_stdin; then
+                echo -e "${GREEN}[√] 10秒超时未输入，已自动采用推荐源: ${registry_choice}) ${default_desc}${NC}"
+            else
+                echo -e "${GREEN}[√] 非交互环境，已自动采用推荐源: ${registry_choice}) ${default_desc}${NC}"
+            fi
+            
+            case "$registry_choice" in
+                2)
+                    SELECTED_REGISTRY_URL="registry.cn-hangzhou.aliyuncs.com/testnet0/"
+                    DOWNLOAD_BASE_URL="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy"
+                    VERSION_URL="https://cnb.cool/testnet0/testnet-public/-/git/raw/main/deploy/version.yml"
+                    ;;
+                *)
+                    SELECTED_REGISTRY_URL="testnet0/"
+                    DOWNLOAD_BASE_URL="https://raw.githubusercontent.com/testnet0/testnet/main/deploy"
+                    VERSION_URL="https://raw.githubusercontent.com/testnet0/testnet/main/deploy/version.yml"
+                    ;;
+            esac
         fi
-        
-        # 手动选源不回归: 2=CNB raw + 阿里云, 其它=GitHub raw + DockerHub;
-        # 同时记录另一侧为回退源, 单源失败时由 fetch_file_with_fallback 自动切换。
-        case "$registry_choice" in
-            2)
-                SELECTED_REGISTRY_URL="registry.cn-hangzhou.aliyuncs.com/testnet0/"
-                DOWNLOAD_BASE_URL="$CNB_BASE_URL"
-                VERSION_URL="$CNB_BASE_URL/version.yml"
-                FALLBACK_BASE_URL="$GITHUB_BASE_URL"
-                ;;
-            *)
-                SELECTED_REGISTRY_URL="testnet0/"
-                DOWNLOAD_BASE_URL="$GITHUB_BASE_URL"
-                VERSION_URL="$GITHUB_BASE_URL/version.yml"
-                FALLBACK_BASE_URL="$CNB_BASE_URL"
-                ;;
-        esac
 
         if [ ! -f .env ]; then
             echo -e "${YELLOW}Creating .env file with dynamic secrets...${NC}"
             ADMIN_PASSWORD=$(generate_admin_password 16)
             DEFAULT_NODE_NAME="Node-$(hostname 2>/dev/null || echo 'Default')"
-            old_umask=$(umask)
-            umask 077
-            echo "POSTGRES_DB=${POSTGRES_DB:-testnet}" > .env
-            echo "DB_ROOT_PASSWORD=$(generate_random_string)" >> .env
+            echo "DB_ROOT_PASSWORD=$(generate_random_string)" > .env
             echo "REDIS_PASSWORD=$(generate_random_string)" >> .env
             echo "JWT_SECRET=$(generate_random_string)" >> .env
             echo "TESTNET_CLIENT_SECRET=$(generate_random_string)" >> .env
             echo "TESTNET_MCP_API_KEY=$(generate_random_string)" >> .env
+            echo "ADMIN_INIT_PASSWORD=${ADMIN_PASSWORD}" >> .env
             echo "DOCKER_REGISTRY=$SELECTED_REGISTRY_URL" >> .env
             echo "CORS_ALLOWED_ORIGINS=*" >> .env
             echo "TESTNET_VERSION=$VERSION" >> .env
             echo "TESTNET_NODE_NAME=${DEFAULT_NODE_NAME}" >> .env
-            # 口令含 $/& 时写成单引号形式 (compose 对单引号值不插值), 单独用 helper 追加
-            env_write_kv ADMIN_INIT_PASSWORD "${ADMIN_PASSWORD}" .env
-            umask "$old_umask"
-            chmod 600 .env 2>/dev/null || true
             echo -e "${GREEN}New secrets and version generated.${NC}"
         else
             echo -e "${CYAN}Using existing .env configuration.${NC}"
-            secure_env_file .env
             if grep -q "DOCKER_REGISTRY" .env; then
                 if [ "$OS_TYPE" == "Darwin" ]; then
                     sed -i "" "s|DOCKER_REGISTRY=.*|DOCKER_REGISTRY=$SELECTED_REGISTRY_URL|" .env
@@ -933,22 +701,6 @@ case "$1" in
                 echo "TESTNET_NODE_NAME=${DEFAULT_NODE_NAME}" >> .env
                 echo -e "${GREEN}Added TESTNET_NODE_NAME to .env (${DEFAULT_NODE_NAME}).${NC}"
             fi
-            # 自动补全缺失或为空的 REDIS_PASSWORD: compose 已将 REDIS_PASSWORD 设为必填变量
-            # (${REDIS_PASSWORD:?}), 旧 .env 为空时 docker compose 会在插值阶段直接失败,
-            # 与 load_env_vars 的自愈逻辑保持一致 (install 不经过 load_env_vars)
-            if ! grep -q "^REDIS_PASSWORD=" .env || grep -E -q "^REDIS_PASSWORD=[[:space:]]*['\"]?[[:space:]]*['\"]?[[:space:]]*$" .env; then
-                NEW_REDIS_PASS=$(generate_random_string)
-                if grep -q "^REDIS_PASSWORD=" .env; then
-                    if [ "$OS_TYPE" == "Darwin" ]; then
-                        sed -i "" "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$NEW_REDIS_PASS|" .env
-                    else
-                        sed -i "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$NEW_REDIS_PASS|" .env
-                    fi
-                else
-                    echo "REDIS_PASSWORD=$NEW_REDIS_PASS" >> .env
-                fi
-                echo -e "${GREEN}Added/refreshed REDIS_PASSWORD to .env.${NC}"
-            fi
             if ! grep -q "^TESTNET_MCP_API_KEY=" .env || grep -E -q "^TESTNET_MCP_API_KEY=[[:space:]]*['\"]?[[:space:]]*['\"]?[[:space:]]*$" .env; then
                 NEW_MCP_KEY=$(generate_random_string)
                 if grep -q "^TESTNET_MCP_API_KEY" .env; then
@@ -964,13 +716,12 @@ case "$1" in
             fi
             if ! grep -q "ADMIN_INIT_PASSWORD" .env; then
                 ADMIN_PASSWORD=$(generate_admin_password 16)
-                env_write_kv ADMIN_INIT_PASSWORD "${ADMIN_PASSWORD}" .env
+                echo "ADMIN_INIT_PASSWORD=${ADMIN_PASSWORD}" >> .env
                 echo -e "${GREEN}Generated new admin password.${NC}"
             else
-                ADMIN_PASSWORD=$(env_read_value ADMIN_INIT_PASSWORD .env)
+                ADMIN_PASSWORD=$(grep ADMIN_INIT_PASSWORD .env | cut -d'=' -f2)
             fi
         fi
-        secure_env_file .env
         
         export DOCKER_REGISTRY=$SELECTED_REGISTRY_URL
         if [ "$DOCKER_REGISTRY" = "testnet0/" ]; then
@@ -995,13 +746,8 @@ case "$1" in
             check_status "Container launch" "true"
         fi
         
-        # fail-closed (TESTNET-1693): 核心服务未就绪时 wait_for_health 返回非 0,
-        # 此处必须立即中止安装, 禁止继续打印 "TestNet installed successfully!"。
-        if ! wait_for_health; then
-            echo -e "${RED}错误: 核心服务未就绪，安装中止。${NC}"
-            exit 1
-        fi
-
+        wait_for_health
+        
         host_ip=$(get_host_ip)
         echo -e "${GREEN}TestNet installed successfully!${NC}"
         echo -e "${CYAN}Access URL:${NC}"
@@ -1018,7 +764,7 @@ case "$1" in
             echo -e "${GREEN}  Password: ${ADMIN_PASSWORD}${NC}"
         else
             echo -e "${GREEN}  Username: admin${NC}"
-            echo -e "${GREEN}  Password: $(env_read_value ADMIN_INIT_PASSWORD .env)${NC}"
+            echo -e "${GREEN}  Password: $(grep ADMIN_INIT_PASSWORD .env | cut -d'=' -f2)${NC}"
         fi
         echo -e "${YELLOW}========================================${NC}"
         echo -e "${CYAN}  Please save this password securely!${NC}"
@@ -1069,7 +815,6 @@ case "$1" in
         else
             echo "TESTNET_VERSION=$VERSION" >> .env
         fi
-        secure_env_file .env
         export TESTNET_VERSION="$VERSION"
 
         echo -e "${CYAN}正在拉取最新 Docker 镜像...${NC}"
@@ -1093,7 +838,6 @@ case "$1" in
     reset-password)
         check_env "$1"
         load_env_vars "$1"
-        secure_env_file .env
         
         DEFAULT_PASS="Admin@123456"
         # NOTE: This bcrypt hash corresponds to the default password above.
@@ -1125,7 +869,7 @@ case "$1" in
 
             echo -e "${CYAN}正在通过数据库重置密码...${NC}"
             # 在数据库容器中执行 SQL
-            docker exec -i -e PGPASSWORD="${DB_ROOT_PASSWORD}" testnet-db psql -U "${DB_USERNAME:-testnet}" -d "${POSTGRES_DB:-testnet}" \
+            docker exec -i -e PGPASSWORD="${DB_ROOT_PASSWORD}" testnet-db psql -U "${DB_USERNAME:-testnet}" -d testnet \
                 -c "UPDATE sys_user SET password = '${REAL_HASH}' WHERE username = 'admin';"
             
             if [ $? -eq 0 ]; then

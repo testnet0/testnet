@@ -76,13 +76,12 @@ curl -fsSL https://cnb.cool/testnet0/testnet-public/-/git/raw/main/install.sh | 
 | 4 | **节点工具白名单** | 为每个节点圈定允许执行的工具，实现算力隔离与误派防护 |
 | 5 | **关闭自升级（可选）** | 变更管理严格的环境设 `upgrade.enabled: false`，改走审批后的手动升级 |
 | 6 | **管理员密码** | 安装后立即修改初始密码；遗忘时用 `./testnet.sh reset-password` 重置后再次修改 |
-| 7 | **授权激活** | 生产环境必须激活服务端授权（Go 后端 `vnext` 为 `TESTNET_V1_LICENSE_ENABLED=true`，不可关闭；存量 Java 后端为 `TESTNET_LICENSE_FILE` 挂载）；挂载 `/etc/machine-id` 保证机器码稳定 |
-| 8 | **CORS 白名单** | `.env` 中 `CORS_ALLOWED_ORIGINS` / `TESTNET_ALLOWED_ORIGINS` 按需收敛（默认 `*`，注意不要写成带端口的通配）；`*` 为不带凭据的全放开态，生产建议改为精确来源 |
-| 9 | **密钥强度** | `TESTNET_JWT_SECRET`（或 `JWT_SECRET`）、`TESTNET_CLIENT_SECRET`、`TESTNET_MCP_API_KEY` 均使用随机长密钥（`install` 自动生成，勿复用示例值） |
+| 7 | **授权激活** | 生产环境必须激活服务端授权（`testnet.license.enabled` 不可关闭）；挂载 `/etc/machine-id` 保证机器码稳定 |
+| 8 | **CORS 白名单** | `.env` 中 `CORS_ALLOWED_ORIGINS` 按需收敛（默认 `*`，注意不要写成带端口的通配） |
+| 9 | **密钥强度** | `JWT_SECRET`、`TESTNET_CLIENT_SECRET`、`TESTNET_MCP_API_KEY` 均使用随机长密钥（`install` 自动生成，勿复用示例值） |
 | 10 | **传输加密** | 使用 `gen-certs.sh` 生成的证书走 HTTPS 3100 入口；HTTP 80 仅做跳转 |
 | 11 | **数据库备份** | 配置 PostgreSQL 定期备份（`pg_dump` 步骤见[升级维护](/deploy/upgrade#数据备份与恢复)） |
-| 12 | **最小暴露面** | 仅对外发布 3100 (Nginx) 端口；服务端内部端口（`8081`/`8080`/`7070`）及数据库端口（`5432`）不暴露公网（一键安装的 `deploy/docker-compose.yml` 仍会起 Redis，6379 同样不得对外） |
-| 13 | **运行配置与环境变量** | 一键安装的 `deploy/docker-compose.yml` 运行 Go 后端（`vnext` 单一二进制 `testnet-server`），密钥来自 `.env` 的 `DB_ROOT_PASSWORD`/`JWT_SECRET`/`TESTNET_CLIENT_SECRET`/`TESTNET_MCP_API_KEY`/`ADMIN_INIT_PASSWORD`，严禁复用开发默认密钥或占位值；生产必须 `TESTNET_V1_LICENSE_ENABLED=true`（Go 后端单二进制 + 单 PostgreSQL，最小容器化清单见 `vnext/deploy/docker-compose.yml`，详见 `vnext/deploy/README.md`） |
+| 12 | **最小暴露面** | 仅对外发布 3100 (Nginx) 端口；`8081`/`5432`/`6379` 不暴露公网 |
 
 ---
 

@@ -76,8 +76,8 @@ This guide addresses high-frequency issues encountered during everyday platform 
 - **Saves blocked by rules**: check the task details and asset config rules (allow/block lists); blocked records count toward the batch `blocked` stat and are not ingested.
 ### 4. Scheduled trigger (CRON) never fires
 - **Confirm the workflow is enabled**: the `DISABLE` toggle pauses both CRON and AUTO triggering.
-- **Mind the timezone**: cron expressions are evaluated in the **server OS timezone**. The server container defaults to UTC in Docker deployments (no TZ is set in the image or compose). For "02:00 Beijing time daily", either add a `TZ=Asia/Shanghai` environment variable to the server service in `docker-compose.yml` and restart, or convert the expression to UTC (02:00 CST = 18:00 UTC the previous day, i.e. `0 0 18 * * ?`).
-- **Expression format**: supports standard 5-field (min hour day month weekday) and 6-field (sec min hour day month weekday) Cron formats; invalid expressions are rejected on validation — if it saved, the format is valid.
+- **Mind the timezone**: cron expressions are evaluated in the **server JVM timezone**. The server container defaults to UTC in Docker deployments (no TZ is set in the image or compose). For "02:00 Beijing time daily", either add a `TZ=Asia/Shanghai` environment variable to the server service in `docker-compose.yml` and restart, or convert the expression to UTC (02:00 CST = 18:00 UTC the previous day, i.e. `0 0 18 * * ?`).
+- **Expression format**: 6-field Spring format (sec min hour day month weekday); invalid expressions are rejected at compile time — if it saved, the format is valid.
 - **Distinguish "not triggered" from "triggered but failed"**: at the scheduled time, check "Run Center → Workflow Records" for a run with trigger source `CRON` — no record means it never fired (see the two points above); a record means it fired and you should troubleshoot the nodes/tasks instead.
 
 ---

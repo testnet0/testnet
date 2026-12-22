@@ -13,7 +13,7 @@ TestNet 统一采用 **vNext DSL (Domain Specific Language)** 作为安全工具
 
 1. **类型隔离与统一注册**：所有 DSL 文件必须在顶层声明 `kind: Tool` 或 `kind: Workflow`；
 2. **零显式节点连线**：通过 `dependsOn` 控制执行顺序，通过 `inputs.*.from` 自动建立任务间参数传递的数据流；
-3. **动态表达式引擎**：内置无副作用 DSL 条件表达式引擎，在步骤参数或条件判断（`when`）中支持如 `size(outputs) > 0` 等灵活的高级表达式。
+3. **动态表达式引擎**：内置 Aviator 表达式引擎，在步骤参数或条件判断（`when`）中支持如 `size(outputs) > 0` 等灵活的高级表达式。
 
 ---
 
@@ -187,7 +187,7 @@ spec:
 | 字段 | 说明 |
 |------|------|
 | `dependsOn.nodes` | 依赖的前置节点 ID 列表 |
-| `dependsOn.policy` | 依赖策略：`ALL_SUCCESS`（默认，全部成功才执行）、`ALL_DONE`（全部结束即执行）、`ANY_SUCCESS`（任一成功即执行）、`ANY_DONE`（任一结束即执行）、`EXPRESSION`（配合 `dependsOn.expression` 自定义条件表达式判定） |
+| `dependsOn.policy` | 依赖策略：`ALL_SUCCESS`（默认，全部成功才执行）、`ALL_DONE`（全部结束即执行）、`ANY_SUCCESS`（任一成功即执行）、`ANY_DONE`（任一结束即执行）、`EXPRESSION`（配合 `dependsOn.expression` 自定义 Aviator 表达式判定） |
 
 ### 输入绑定 (`inputs.*.from`)
 
@@ -198,7 +198,7 @@ spec:
 
 ### 条件执行 (`when`)
 
-节点支持通过内置条件表达式进行条件执行：
+节点支持通过 Aviator 表达式进行条件执行：
 
 ```yaml
 nodes:

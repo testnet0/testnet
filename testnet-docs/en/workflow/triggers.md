@@ -35,7 +35,7 @@ spec:
         target:
           from: [trigger.asset]
 ```
-- **Supported Cron Syntax**: Standard 5-field (Minutes, Hours, Day of Month, Month, Day of Week) and 6-field (Seconds, Minutes, Hours, Day of Month, Month, Day of Week) Cron formats (`?` is allowed in the day fields); the 7th Year field is not supported;
+- **Supported Cron Syntax**: Spring Cron with 6 fields — Seconds, Minutes, Hours, Day of Month, Month, Day of Week (`?` is allowed in the day fields); the 7th Year field is not supported;
 - **Scheduling Cadence**: A new run instance is created each time the schedule fires. Set the interval longer than the workflow's typical runtime to avoid run instances piling up.
 
 ---

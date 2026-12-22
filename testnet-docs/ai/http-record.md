@@ -67,7 +67,7 @@ flowchart LR
 | `testnet_http(action="relay")` | 发送单次 HTTP 请求并自动写入留痕库 | `method`, `url`, `headers`, `body`, `format`, `grep_regex` |
 | `testnet_web_recon(action="browser_fetch")` | 服务端拉取页面并解析 DOM、表单、外链、脚本引用与前端框架指纹 | `url`, `extract`, `timeout`, `headers` |
 | `testnet_http(action="batch")` | 高并发批量路径/参数探活（支持 `{{FUZZ}}` 占位符） | `base_url`+`paths` 或 `urls` 或 `url_pattern`+`payloads`, `concurrency`, `timeout`, `filter_status` |
-| `testnet_http(action="view_body")` | 分片查看指定流量记录的完整 Body 内容（`part=res` 默认响应体，`part=req` 请求体） | `record_id`, `part`, `offset`, `limit`, `grep_regex` |
+| `testnet_http(action="view_body")` | 分片查看指定流量记录的完整 Body 内容 | `record_id`, `offset`, `limit`, `grep_regex` |
 | `testnet_http(action="diff")` | 结构化对比两个 HTTP 响应的差异点 | `record_id_a`+`record_id_b` 或 `request_a`+`request_b` |
 | `testnet_http(action="list_records")` | 按项目/资产范围分页检索流量留痕 | `project_id`, `asset_id`, `method`, `keyword`, `page_no`, `page_size` |
 | `testnet_http(action="get_record")` | 读取单条留痕的完整请求/响应详情（大 Body 自动分片内联） | `record_id` |

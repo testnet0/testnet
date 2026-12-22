@@ -230,26 +230,6 @@ VALUES (
         1
     ),
     (
-        'sys-mail-auth',
-        'sys.mail.auth',
-        'true',
-        '启用SMTP认证',
-        'EMAIL',
-        'boolean',
-        'SMTP 是否需要认证; 内网免认证中继设为 false',
-        1
-    ),
-    (
-        'sys-mail-starttls',
-        'sys.mail.starttls',
-        'true',
-        '启用STARTTLS',
-        'EMAIL',
-        'boolean',
-        '非 SSL 连接是否升级 STARTTLS; 中继不支持时设为 false',
-        1
-    ),
-    (
         'sys-mail-from',
         'sys.mail.from',
         '',
@@ -619,7 +599,6 @@ CREATE TABLE IF NOT EXISTS testnet_asset_config (
     target_type varchar(64) DEFAULT NULL,
     scope_type varchar(64) DEFAULT NULL,
     effect_type varchar(64) DEFAULT NULL,
-    channel_id varchar(64) DEFAULT NULL,
     matcher_type varchar(64) DEFAULT NULL,
     matcher_value varchar(512) DEFAULT NULL,
     tags varchar(512) DEFAULT NULL,
@@ -640,8 +619,6 @@ CREATE TABLE IF NOT EXISTS testnet_asset_config (
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_config_asset_config_type ON testnet_asset_config (config_type);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_config_asset_config_status ON testnet_asset_config (status);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_config_asset_config_target ON testnet_asset_config (target_type);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_config_type_status ON testnet_asset_config (config_type, status);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_config_project_id ON testnet_asset_config (project_id, id);
 
 -- 漏洞类型 (VUL_TYPE) 默认种子: 漏洞登记时"漏洞类型"为必填下拉, 全新安装需有开箱可用的默认选项
 INSERT INTO testnet_asset_config (
@@ -683,7 +660,6 @@ CREATE TABLE IF NOT EXISTS testnet_asset_custom_field (
     PRIMARY KEY (id)
     );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_asset_type_field_name ON testnet_asset_custom_field (asset_type, field_name);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_custom_field_type_status ON testnet_asset_custom_field (asset_type, status, is_deleted);
 
 DROP TABLE IF EXISTS testnet_asset_domain CASCADE;
 
@@ -716,7 +692,6 @@ CREATE INDEX IF NOT EXISTS idx_testnet_asset_domain_project_id ON testnet_asset_
 CREATE INDEX IF NOT EXISTS fk_company_id ON testnet_asset_domain (company_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_domain_status ON testnet_asset_domain (status);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_domain_last_verified ON testnet_asset_domain (last_verified);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_domain_project_create_time ON testnet_asset_domain (project_id, create_time DESC);
 
 DROP TABLE IF EXISTS testnet_asset_ip CASCADE;
 
@@ -804,7 +779,6 @@ CREATE INDEX IF NOT EXISTS idx_testnet_asset_port_ip_id_port ON testnet_asset_po
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_port_status ON testnet_asset_port (status);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_port_last_verified ON testnet_asset_port (last_verified);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_port_service ON testnet_asset_port (service);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_port_project_create_time ON testnet_asset_port (project_id, create_time DESC);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_port_project_port ON testnet_asset_port (project_id, port);
 
 DROP TABLE IF EXISTS testnet_asset_root_domain CASCADE;
@@ -901,9 +875,7 @@ CREATE TABLE IF NOT EXISTS testnet_asset_sub_domain (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_testnet_asset_sub_domain_sub_domain ON testnet_asset_sub_domain (sub_domain, project_id) WHERE is_deleted = 0;
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_sub_domain_domain ON testnet_asset_sub_domain (domain_id);
 CREATE INDEX IF NOT EXISTS fk_project_id_sub_domain ON testnet_asset_sub_domain (project_id);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_sub_domain_project_status ON testnet_asset_sub_domain (project_id, status);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_sub_domain_status ON testnet_asset_sub_domain (status);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_sub_domain_project_create_time ON testnet_asset_sub_domain (project_id, create_time DESC);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_sub_domain_last_verified ON testnet_asset_sub_domain (last_verified);
 
 DROP TABLE IF EXISTS testnet_asset_task CASCADE;
@@ -970,7 +942,6 @@ CREATE INDEX IF NOT EXISTS idx_testnet_asset_task_ai_risk_level ON testnet_asset
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_task_task_scheduled_time ON testnet_asset_task (scheduled_time);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_task_output_asset_type ON testnet_asset_task (output_asset_type);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_task_node_id ON testnet_asset_task (run_id, node_id);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_task_owner_run_job ON testnet_asset_task (owner_type, run_id, job_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_task_tool_ref ON testnet_asset_task (tool_ref);
 
 DROP TABLE IF EXISTS testnet_test_case CASCADE;
@@ -991,8 +962,6 @@ CREATE TABLE IF NOT EXISTS testnet_test_case (
     PRIMARY KEY (id)
     );
 CREATE INDEX IF NOT EXISTS idx_testcase_target ON testnet_test_case (target_id);
-CREATE INDEX IF NOT EXISTS idx_testnet_test_case_status_created_at ON testnet_test_case (status, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_testnet_test_case_type_created_at ON testnet_test_case (type, created_at DESC);
 
 DROP TABLE IF EXISTS testnet_test_run CASCADE;
 
@@ -1052,9 +1021,6 @@ CREATE TABLE IF NOT EXISTS testnet_asset_vul (
     found_time timestamp DEFAULT NULL,
     fix_time timestamp DEFAULT NULL,
     is_deleted smallint DEFAULT 0,
-    cvss_vector varchar(64) DEFAULT '',
-    cvss_score numeric(3,1) DEFAULT NULL,
-    report_md text,
     PRIMARY KEY (id)
     );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_vul_dedupe_hash ON testnet_asset_vul (dedupe_hash) WHERE is_deleted = 0;
@@ -1064,36 +1030,12 @@ CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_asset_id ON testnet_asset_vul (
 CREATE INDEX IF NOT EXISTS fk_project_id_vul ON testnet_asset_vul (project_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_lifecycle_status ON testnet_asset_vul (status);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_last_verified ON testnet_asset_vul (last_verified);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_project_create_time ON testnet_asset_vul (project_id, create_time DESC);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_severity ON testnet_asset_vul (severity);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_project_severity ON testnet_asset_vul (project_id, severity);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_project_asset_type ON testnet_asset_vul (project_id, asset_type);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_project_vul_type ON testnet_asset_vul (project_id, vul_type);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_ip ON testnet_asset_vul (ip_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_domain ON testnet_asset_vul (domain_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_subdomain ON testnet_asset_vul (subdomain_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_port ON testnet_asset_vul (port_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_web ON testnet_asset_vul (web_id);
-
-DROP TABLE IF EXISTS testnet_asset_vul_retest CASCADE;
-
-CREATE TABLE IF NOT EXISTS testnet_asset_vul_retest (
-    id varchar(64) NOT NULL,
-    create_by varchar(64) DEFAULT NULL,
-    create_time timestamp DEFAULT CURRENT_TIMESTAMP,
-    update_by varchar(64) DEFAULT NULL,
-    update_time timestamp DEFAULT NULL,
-    vul_id varchar(64) NOT NULL,
-    verdict varchar(16) NOT NULL,
-    notes text,
-    evidence_fid varchar(64) DEFAULT NULL,
-    verified_by varchar(64) DEFAULT NULL,
-    verified_at timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    source varchar(16) DEFAULT 'AGENT' NOT NULL,
-    is_deleted boolean DEFAULT false,
-    PRIMARY KEY (id)
-);
-CREATE INDEX IF NOT EXISTS idx_vul_retest_vul ON testnet_asset_vul_retest (vul_id, create_time DESC);
 
 DROP TABLE IF EXISTS testnet_asset_web CASCADE;
 
@@ -1142,13 +1084,11 @@ CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_subdomain ON testnet_asset_web 
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_port_id ON testnet_asset_web (port_id);
 CREATE INDEX IF NOT EXISTS fk_project_id_web ON testnet_asset_web (project_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_status ON testnet_asset_web (status);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_project_status ON testnet_asset_web (project_id, status);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_last_verified ON testnet_asset_web (last_verified);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_screenshot_file ON testnet_asset_web (screenshot_file_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_favicon_file ON testnet_asset_web (favicon_file_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_web_server ON testnet_asset_web (web_server);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_status_code ON testnet_asset_web (status_code);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_project_create_time ON testnet_asset_web (project_id, create_time DESC);
 
 DROP TABLE IF EXISTS testnet_asset_api_tree CASCADE;
 
@@ -1224,9 +1164,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_testnet_asset_api_api ON testnet_asset_api
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_api_tree_id ON testnet_asset_api (asset_web_tree_id);
 CREATE INDEX IF NOT EXISTS fk_project_id_api ON testnet_asset_api (project_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_api_status ON testnet_asset_api (status);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_api_project_status ON testnet_asset_api (project_id, status);
 CREATE INDEX IF NOT EXISTS idx_testnet_asset_api_last_verified ON testnet_asset_api (last_verified);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_api_project_create_time ON testnet_asset_api (project_id, create_time DESC);
 
 -- =======================================================
 -- Workflow & Other Business Tables
@@ -1257,7 +1195,6 @@ CREATE TABLE IF NOT EXISTS testnet_client (
     uptime bigint DEFAULT NULL,
     client_config text DEFAULT NULL,
     config_version int DEFAULT 0,
-    token_version int DEFAULT 0,
     upgrade_required boolean DEFAULT false,
     target_upgrade_version varchar(64) DEFAULT NULL,
     last_upgrade_notice_version varchar(64) DEFAULT NULL,
@@ -1341,7 +1278,6 @@ CREATE TABLE IF NOT EXISTS testnet_file_storage (
 CREATE INDEX IF NOT EXISTS idx_testnet_file_storage_related ON testnet_file_storage (related_type, related_id);
 CREATE INDEX IF NOT EXISTS idx_testnet_file_storage_expire ON testnet_file_storage (expire_time);
 CREATE INDEX IF NOT EXISTS idx_testnet_file_storage_hash ON testnet_file_storage (file_hash);
-CREATE INDEX IF NOT EXISTS idx_file_storage_hash_not_deleted ON testnet_file_storage (file_hash, is_deleted);
 CREATE INDEX IF NOT EXISTS idx_testnet_file_storage_uploader ON testnet_file_storage (uploader);
 CREATE INDEX IF NOT EXISTS idx_testnet_file_storage_create_time ON testnet_file_storage (create_time);
 
@@ -1376,7 +1312,6 @@ CREATE TABLE IF NOT EXISTS testnet_notification (
     );
 CREATE INDEX IF NOT EXISTS idx_testnet_notification_user_read ON testnet_notification (user_id, read_status);
 CREATE INDEX IF NOT EXISTS idx_testnet_notification_create_time ON testnet_notification (create_time);
-CREATE INDEX IF NOT EXISTS idx_testnet_notification_user_create_time ON testnet_notification (user_id, create_time DESC);
 
 -- --------------------------------------------------------
 -- 工具规格表 (替代 testnet_client_tool 的契约部分)
@@ -1507,8 +1442,6 @@ CREATE TABLE IF NOT EXISTS testnet_workflow_run (
 CREATE INDEX IF NOT EXISTS idx_workflow_run_workflow_id ON testnet_workflow_run (workflow_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_run_status ON testnet_workflow_run (status);
 CREATE INDEX IF NOT EXISTS idx_workflow_run_status_update_time ON testnet_workflow_run (status, update_time);
-CREATE INDEX IF NOT EXISTS idx_workflow_run_workflow_started_at ON testnet_workflow_run (workflow_id, started_at DESC);
-CREATE INDEX IF NOT EXISTS idx_workflow_run_started_at ON testnet_workflow_run (started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_workflow_run_project_id ON testnet_workflow_run (project_id);
 
 DROP TABLE IF EXISTS testnet_workflow_node_run CASCADE;
@@ -3539,7 +3472,7 @@ VALUES
     ('3', 'USER', '普通用户', '普通用户权限', 3, 'ACTIVE', NULL, NOW())
 ON CONFLICT DO NOTHING;
 
--- 二、权限定义 (sys_permission): 172 项, 单一真相源 deploy/permissions.yaml
+-- 二、权限定义 (sys_permission): 153 项, 单一真相源 deploy/permissions.yaml
 INSERT INTO
     sys_permission (
         id,
@@ -3569,7 +3502,6 @@ VALUES
     ('menu-036', 'asset:web', 'Web资产', 'MENU', NULL, 'menu-030', 'ACTIVE', 'admin', NOW()),
     ('menu-037', 'asset:api', 'API', 'MENU', NULL, 'menu-030', 'ACTIVE', 'admin', NOW()),
     ('menu-038', 'asset:vul', '漏洞', 'MENU', NULL, 'menu-030', 'ACTIVE', 'admin', NOW()),
-    ('menu-039', 'asset:app', 'APP/小程序', 'MENU', NULL, 'menu-030', 'ACTIVE', 'admin', NOW()),
     ('menu-041', 'asset:config:tag', '标签字典', 'MENU', NULL, 'menu-040', 'ACTIVE', 'admin', NOW()),
     ('menu-042', 'asset:config:auto-tag', '自动打标', 'MENU', NULL, 'menu-040', 'ACTIVE', 'admin', NOW()),
     ('menu-043', 'asset:config:ownership', '归属映射', 'MENU', NULL, 'menu-040', 'ACTIVE', 'admin', NOW()),
@@ -3579,7 +3511,6 @@ VALUES
     ('menu-047', 'asset:config:vul-type', '漏洞类型', 'MENU', NULL, 'menu-040', 'ACTIVE', 'admin', NOW()),
     ('menu-048', 'asset:config:history-cleanup', '历史清理', 'MENU', NULL, 'menu-040', 'ACTIVE', 'admin', NOW()),
     ('menu-049', 'asset:config:custom-field', '自定义字段', 'MENU', NULL, 'menu-040', 'ACTIVE', 'admin', NOW()),
-    ('menu-097', 'asset:config:test-scope', '测试授权边界', 'MENU', NULL, 'menu-040', 'ACTIVE', 'admin', NOW()),
     ('menu-051', 'search:query', '搜索', 'MENU', NULL, 'menu-050', 'ACTIVE', 'admin', NOW()),
     ('menu-052', 'search:engine', '测绘配置', 'MENU', NULL, 'menu-050', 'ACTIVE', 'admin', NOW()),
     ('menu-053', 'search:syntax', '语法配置', 'MENU', NULL, 'menu-050', 'INACTIVE', 'admin', NOW()),
@@ -3595,7 +3526,6 @@ VALUES
     ('menu-093', 'system:dept', '部门管理', 'MENU', NULL, 'menu-090', 'ACTIVE', 'admin', NOW()),
     ('menu-094', 'system:permission', '权限配置', 'MENU', NULL, 'menu-090', 'ACTIVE', 'admin', NOW()),
     ('menu-095', 'system:config', '系统配置', 'MENU', NULL, 'menu-090', 'ACTIVE', 'admin', NOW()),
-    ('menu-098', 'system:notification-channel', '通知渠道管理', 'MENU', NULL, 'menu-090', 'ACTIVE', 'admin', NOW()),
     ('menu-096', 'system:license', '授权管理', 'MENU', NULL, 'menu-090', 'ACTIVE', 'admin', NOW()),
     ('102', 'system:user:view', '查看用户', 'BUTTON', NULL, 'menu-091', 'ACTIVE', 'admin', NOW()),
     ('103', 'system:user:edit', '编辑用户', 'BUTTON', NULL, 'menu-091', 'ACTIVE', 'admin', NOW()),
@@ -3607,10 +3537,6 @@ VALUES
     ('143', 'system:permission:edit', '编辑权限', 'BUTTON', NULL, 'menu-094', 'ACTIVE', 'admin', NOW()),
     ('152', 'system:config:view', '查看配置', 'BUTTON', NULL, 'menu-095', 'ACTIVE', 'admin', NOW()),
     ('153', 'system:config:edit', '编辑配置', 'BUTTON', NULL, 'menu-095', 'ACTIVE', 'admin', NOW()),
-    ('154', 'notification:channel:view', '查看通知渠道', 'BUTTON', NULL, 'menu-098', 'ACTIVE', 'admin', NOW()),
-    ('155', 'notification:channel:edit', '管理通知渠道', 'BUTTON', NULL, 'menu-098', 'ACTIVE', 'admin', NOW()),
-    ('btn-129', 'system:history-cleanup:manage', '管理全局历史清理', 'BUTTON', NULL, 'menu-095', 'ACTIVE', 'admin', NOW()),
-    ('161', 'system:license:manage', '管理授权', 'BUTTON', NULL, 'menu-096', 'ACTIVE', 'admin', NOW()),
     ('1002', 'asset:company:view', '查看公司', NULL, NULL, 'menu-031', 'ACTIVE', 'admin', NOW()),
     ('1003', 'asset:company:edit', '编辑公司', NULL, NULL, 'menu-031', 'ACTIVE', 'admin', NOW()),
     ('1004', 'asset:company:export', '导出公司', NULL, NULL, 'menu-031', 'ACTIVE', 'admin', NOW()),
@@ -3633,10 +3559,6 @@ VALUES
     ('1063', 'asset:api:edit', '编辑API', NULL, NULL, 'menu-037', 'ACTIVE', 'admin', NOW()),
     ('1064', 'asset:api:export', '导出API', NULL, NULL, 'menu-037', 'ACTIVE', 'admin', NOW()),
     ('10005', 'asset:api:import', '导入API', NULL, NULL, 'menu-037', 'ACTIVE', 'admin', NOW()),
-    ('1082', 'asset:app:view', '查看APP', NULL, NULL, 'menu-039', 'ACTIVE', 'admin', NOW()),
-    ('1083', 'asset:app:edit', '编辑APP', NULL, NULL, 'menu-039', 'ACTIVE', 'admin', NOW()),
-    ('1084', 'asset:app:export', '导出APP', NULL, NULL, 'menu-039', 'ACTIVE', 'admin', NOW()),
-    ('10007', 'asset:app:import', '导入APP', NULL, NULL, 'menu-039', 'ACTIVE', 'admin', NOW()),
     ('1072', 'asset:vul:view', '查看漏洞', NULL, NULL, 'menu-038', 'ACTIVE', 'admin', NOW()),
     ('1073', 'asset:vul:edit', '编辑漏洞', NULL, NULL, 'menu-038', 'ACTIVE', 'admin', NOW()),
     ('1074', 'asset:vul:export', '导出漏洞', NULL, NULL, 'menu-038', 'ACTIVE', 'admin', NOW()),
@@ -3661,8 +3583,6 @@ VALUES
     ('2073', 'asset:config:history-cleanup:edit', '编辑配置', NULL, NULL, 'menu-048', 'ACTIVE', 'admin', NOW()),
     ('2074', 'asset:config:custom-field:view', '查看自定义字段', NULL, NULL, 'menu-049', 'ACTIVE', 'admin', NOW()),
     ('2075', 'asset:config:custom-field:edit', '编辑自定义字段', NULL, NULL, 'menu-049', 'ACTIVE', 'admin', NOW()),
-    ('2076', 'asset:config:test-scope:view', '查看测试授权边界', NULL, NULL, 'menu-097', 'ACTIVE', 'admin', NOW()),
-    ('2077', 'asset:config:test-scope:edit', '编辑测试授权边界', NULL, NULL, 'menu-097', 'ACTIVE', 'admin', NOW()),
     ('btn-107', 'asset:stats:view', '查看统计', 'BUTTON', NULL, 'menu-030', 'ACTIVE', 'admin', NOW()),
     ('btn-101', 'asset:company:import', '导入公司', 'BUTTON', NULL, 'menu-031', 'ACTIVE', 'admin', NOW()),
     ('btn-102', 'asset:domain:import', '导入主域名', 'BUTTON', NULL, 'menu-032', 'ACTIVE', 'admin', NOW()),
@@ -3718,13 +3638,7 @@ VALUES
     ('perm-http-001', 'http-record:view', '查看HTTP流量记录', 'MENU', NULL, '', 'ACTIVE', 'system', NOW()),
     ('perm-http-002', 'http-record:export', '导出HAR流量文件', 'BUTTON', NULL, 'perm-http-001', 'ACTIVE', 'system', NOW()),
     ('perm-http-003', 'http-record:delete', '删除HTTP流量记录', 'BUTTON', NULL, 'perm-http-001', 'ACTIVE', 'system', NOW()),
-    ('perm-http-004', 'http-record:relay', '发起HTTP中继请求', 'BUTTON', NULL, 'perm-http-001', 'ACTIVE', 'system', NOW()),
-    ('perm-integration-001', 'integration:snapshot:view', '导出集成资产快照', 'BUTTON', NULL, '', 'ACTIVE', 'system', NOW()),
-    ('perm-integration-002', 'integration:writeback:edit', '集成批量写回', 'BUTTON', NULL, '', 'ACTIVE', 'system', NOW()),
-    ('perm-integration-003', 'integration:webhook:view', '查看集成Webhook', 'BUTTON', NULL, '', 'ACTIVE', 'system', NOW()),
-    ('perm-integration-004', 'integration:webhook:edit', '管理集成Webhook', 'BUTTON', NULL, '', 'ACTIVE', 'system', NOW()),
-    ('perm-integration-005', 'integration:probe:execute', '发起定向探测代理请求', 'BUTTON', NULL, '', 'ACTIVE', 'system', NOW()),
-    ('perm-integration-006', 'integration:probe:view', '查看定向探测审计', 'BUTTON', NULL, '', 'ACTIVE', 'system', NOW())
+    ('perm-http-004', 'http-record:relay', '发起HTTP中继请求', 'BUTTON', NULL, 'perm-http-001', 'ACTIVE', 'system', NOW())
 ON CONFLICT DO NOTHING;
 
 -- 三、角色权限关联 (sys_role_permission): 生产语义保真
@@ -3805,7 +3719,6 @@ WHERE
     OR permission_code LIKE 'asset:port'
     OR permission_code LIKE 'asset:web'
     OR permission_code LIKE 'asset:api'
-    OR permission_code LIKE 'asset:app'
     OR permission_code LIKE 'asset:vul'
     -- 空间测绘
     OR permission_code = 'search'
@@ -6696,7 +6609,6 @@ CREATE INDEX IF NOT EXISTS idx_http_record_project ON testnet_http_record(projec
 CREATE INDEX IF NOT EXISTS idx_http_record_engagement ON testnet_http_record(engagement_id);
 CREATE INDEX IF NOT EXISTS idx_http_record_asset ON testnet_http_record(asset_id);
 CREATE INDEX IF NOT EXISTS idx_http_record_sent_at ON testnet_http_record(sent_at);
-CREATE INDEX IF NOT EXISTS idx_http_record_project_sent_at ON testnet_http_record (project_id, sent_at DESC);
 CREATE INDEX IF NOT EXISTS idx_http_record_relay_node ON testnet_http_record(relay_node_id);
 CREATE INDEX IF NOT EXISTS idx_http_record_credential ON testnet_http_record(credential_id);
 
@@ -6740,260 +6652,3 @@ CROSS JOIN testnet_project p
 WHERE NOT EXISTS (
     SELECT 1 FROM user_project up WHERE up.user_id = u.id AND up.project_id = p.id
 );
-
-
--- 通知渠道统一管理：所有通知渠道（邮件/站内信/Webhook/钉钉/飞书/Telegram/企业微信）集中配置
-CREATE TABLE IF NOT EXISTS testnet_notification_channel (
-    id varchar(64) NOT NULL,
-    name varchar(128) NOT NULL,
-    channel_type varchar(32) NOT NULL,
-    config text,
-    status varchar(20) DEFAULT 'ACTIVE',
-    create_by varchar(64) DEFAULT NULL,
-    create_time timestamp DEFAULT NULL,
-    update_by varchar(64) DEFAULT NULL,
-    update_time timestamp DEFAULT NULL,
-    PRIMARY KEY (id)
-);
-CREATE INDEX IF NOT EXISTS idx_notification_channel_type ON testnet_notification_channel (channel_type);
-CREATE INDEX IF NOT EXISTS idx_notification_channel_status ON testnet_notification_channel (status);
-
--- ============================================================
--- MCP 调用流水持久化 (原 V1.0.31 / V1.0.32 / V1.0.49 / V1.0.42)
--- Java/Flyway 迁移随 testnet-server 一并移除后, 全新安装基线需要自带该表,
--- 否则 mcpaudit 写入与 /api/v1/mcp/call-log/* 读取在全新部署上直接报
--- relation "testnet_mcp_call_log" does not exist (Go 服务端不建表/不改表)。
--- ============================================================
-CREATE TABLE IF NOT EXISTS testnet_mcp_call_log (
-    id bigserial PRIMARY KEY,
-    time timestamptz NOT NULL,
-    session_id varchar(128),
-    tool_name varchar(128) NOT NULL,
-    duration_ms bigint NOT NULL DEFAULT 0,
-    success boolean NOT NULL,
-    error_message varchar(2000),
-    arguments text,
-    result_preview varchar(1024),
-    project_id varchar(64)
-);
-CREATE INDEX IF NOT EXISTS idx_mcp_call_log_time ON testnet_mcp_call_log (time DESC);
-CREATE INDEX IF NOT EXISTS idx_mcp_call_log_session ON testnet_mcp_call_log (session_id, time DESC);
-CREATE INDEX IF NOT EXISTS idx_mcp_call_log_tool_time ON testnet_mcp_call_log (tool_name, time DESC);
-CREATE INDEX IF NOT EXISTS idx_mcp_call_log_project_time ON testnet_mcp_call_log (project_id, time DESC);
-
--- ============================================================
--- TESTNET-5184: TestNet <-> Gatyusha 双向数据通道
---   (资产快照导出 / 幂等批量写回 / 项目级事件 Webhook 投递)
--- 幂等建表 (IF NOT EXISTS), 对既有数据无破坏。
--- ============================================================
-
--- 1. 写回台账: (project_id, idempotency_key) 为幂等键, 重复提交按 payload_hash
---    / proof_hash 判定跳过或更新, 绝不产生重复记录。
-CREATE TABLE IF NOT EXISTS testnet_integration_writeback (
-    id varchar(64) NOT NULL,
-    project_id varchar(64) NOT NULL,
-    idempotency_key varchar(128) NOT NULL,
-    item_kind varchar(20) NOT NULL,
-    target_type varchar(32) DEFAULT NULL,
-    target_id varchar(64) DEFAULT NULL,
-    source_task_id varchar(64) DEFAULT NULL,
-    status varchar(20) NOT NULL,
-    payload_hash varchar(64) DEFAULT NULL,
-    proof_hash varchar(64) DEFAULT NULL,
-    payload jsonb DEFAULT NULL,
-    proof_capsule jsonb DEFAULT NULL,
-    create_by varchar(64) DEFAULT NULL,
-    create_time timestamp DEFAULT CURRENT_TIMESTAMP,
-    update_by varchar(64) DEFAULT NULL,
-    update_time timestamp DEFAULT NULL,
-    PRIMARY KEY (id)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS uk_integration_writeback_project_key ON testnet_integration_writeback (project_id, idempotency_key);
-CREATE INDEX IF NOT EXISTS idx_integration_writeback_target ON testnet_integration_writeback (target_type, target_id);
-CREATE INDEX IF NOT EXISTS idx_integration_writeback_task ON testnet_integration_writeback (source_task_id);
-CREATE INDEX IF NOT EXISTS idx_integration_writeback_project_time ON testnet_integration_writeback (project_id, create_time DESC);
-
--- 2. 项目级 Webhook 订阅 (事件类型以逗号分隔存于 events)
-CREATE TABLE IF NOT EXISTS testnet_integration_webhook (
-    id varchar(64) NOT NULL,
-    project_id varchar(64) NOT NULL,
-    name varchar(128) DEFAULT NULL,
-    url varchar(512) NOT NULL,
-    secret varchar(128) NOT NULL,
-    events varchar(256) NOT NULL,
-    enabled smallint DEFAULT 1,
-    create_by varchar(64) DEFAULT NULL,
-    create_time timestamp DEFAULT CURRENT_TIMESTAMP,
-    update_by varchar(64) DEFAULT NULL,
-    update_time timestamp DEFAULT NULL,
-    PRIMARY KEY (id)
-);
-CREATE INDEX IF NOT EXISTS idx_integration_webhook_project ON testnet_integration_webhook (project_id, enabled);
-
--- 3. Webhook 投递审计: (webhook_id, event_id) 事件级幂等; status/attempts/
---    next_retry_at 驱动有界指数退避重试状态机。
-CREATE TABLE IF NOT EXISTS testnet_integration_webhook_delivery (
-    id varchar(64) NOT NULL,
-    webhook_id varchar(64) NOT NULL,
-    project_id varchar(64) NOT NULL,
-    event_type varchar(64) NOT NULL,
-    event_id varchar(128) NOT NULL,
-    payload jsonb DEFAULT NULL,
-    status varchar(20) NOT NULL,
-    attempts int DEFAULT 0,
-    next_retry_at timestamp DEFAULT NULL,
-    last_http_status int DEFAULT NULL,
-    last_error varchar(1000) DEFAULT NULL,
-    create_time timestamp DEFAULT CURRENT_TIMESTAMP,
-    update_time timestamp DEFAULT NULL,
-    PRIMARY KEY (id)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS uk_integration_webhook_delivery_event ON testnet_integration_webhook_delivery (webhook_id, event_id);
-CREATE INDEX IF NOT EXISTS idx_integration_webhook_delivery_pending ON testnet_integration_webhook_delivery (status, next_retry_at);
-CREATE INDEX IF NOT EXISTS idx_integration_webhook_delivery_project ON testnet_integration_webhook_delivery (project_id, create_time DESC);
-
--- =======================================================
--- TESTNET-5186: 项目授权边界 (Scope/RoE) / 渗透高价值画像 / APP 一等资产
--- 本节全部语句幂等 (IF NOT EXISTS)，可对既有库重复执行完成在线升级；
--- 全新安装由上方各 CREATE TABLE 基线 + 本节共同收敛到同一最终结构。
--- 不触碰漏洞表 (testnet_asset_vul*)，与同阶段漏洞状态机任务零冲突。
--- =======================================================
-
--- 1. 项目级结构化授权边界：scope_config (In/Out-of-Scope) 与 roe_policy (RoE 硬护栏)
---    NULL = 历史项目未配置 (向后兼容；消费方按 support.EffectiveRoE 兜底)。
-ALTER TABLE testnet_project ADD COLUMN IF NOT EXISTS scope_config jsonb DEFAULT NULL;
-ALTER TABLE testnet_project ADD COLUMN IF NOT EXISTS roe_policy jsonb DEFAULT NULL;
-
--- 2. IP 资产 CDN 标记：Web/Subdomain 输出经关联 IP 透出 isCdn
-ALTER TABLE testnet_asset_ip ADD COLUMN IF NOT EXISTS is_cdn smallint DEFAULT NULL;
-
--- 3. Web / API 资产渗透决策画像列 (NULL = 未标记)
-ALTER TABLE testnet_asset_web ADD COLUMN IF NOT EXISTS importance_tier varchar(16) DEFAULT NULL;
-ALTER TABLE testnet_asset_web ADD COLUMN IF NOT EXISTS is_login_page smallint DEFAULT NULL;
-ALTER TABLE testnet_asset_web ADD COLUMN IF NOT EXISTS is_admin_panel smallint DEFAULT NULL;
-ALTER TABLE testnet_asset_web ADD COLUMN IF NOT EXISTS is_api_doc smallint DEFAULT NULL;
-ALTER TABLE testnet_asset_web ADD COLUMN IF NOT EXISTS waf_vendor varchar(128) DEFAULT NULL;
-ALTER TABLE testnet_asset_web ADD COLUMN IF NOT EXISTS auth_required smallint DEFAULT NULL;
-ALTER TABLE testnet_asset_web ADD COLUMN IF NOT EXISTS cert_fp varchar(128) DEFAULT NULL;
-ALTER TABLE testnet_asset_api ADD COLUMN IF NOT EXISTS importance_tier varchar(16) DEFAULT NULL;
-ALTER TABLE testnet_asset_api ADD COLUMN IF NOT EXISTS is_login_page smallint DEFAULT NULL;
-ALTER TABLE testnet_asset_api ADD COLUMN IF NOT EXISTS is_admin_panel smallint DEFAULT NULL;
-ALTER TABLE testnet_asset_api ADD COLUMN IF NOT EXISTS is_api_doc smallint DEFAULT NULL;
-ALTER TABLE testnet_asset_api ADD COLUMN IF NOT EXISTS waf_vendor varchar(128) DEFAULT NULL;
-ALTER TABLE testnet_asset_api ADD COLUMN IF NOT EXISTS auth_required smallint DEFAULT NULL;
-
--- 画像列筛选索引 (部分索引，仅命中已标记行)
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_web_importance ON testnet_asset_web (project_id, importance_tier)
-    WHERE is_deleted = 0 AND importance_tier IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_api_importance ON testnet_asset_api (project_id, importance_tier)
-    WHERE is_deleted = 0 AND importance_tier IS NOT NULL;
-
--- 4. APP/小程序 一等资产 (结束移动端资产塞杂项的历史)
-CREATE TABLE IF NOT EXISTS testnet_asset_app (
-    id varchar(64) NOT NULL,
-    create_by varchar(64) DEFAULT NULL,
-    create_time timestamp DEFAULT NULL,
-    update_by varchar(64) DEFAULT NULL,
-    update_time timestamp DEFAULT NULL,
-    app_name varchar(255) DEFAULT NULL,
-    app_type varchar(64) DEFAULT NULL,
-    package_name varchar(255) DEFAULT NULL,
-    version_str varchar(128) DEFAULT NULL,
-    platform varchar(64) DEFAULT NULL,
-    api_domain varchar(256) DEFAULT NULL,
-    web_id varchar(64) DEFAULT NULL,
-    project_id varchar(64) DEFAULT NULL,
-    source varchar(255) DEFAULT 'MANUAL',
-    asset_label varchar(1000) DEFAULT NULL,
-    asset_manager varchar(1000) DEFAULT NULL,
-    asset_department varchar(1000) DEFAULT NULL,
-    comment varchar(1024) DEFAULT NULL,
-    last_verified timestamp DEFAULT NULL,
-    status varchar(64) DEFAULT 'ACTIVE',
-    custom_fields jsonb DEFAULT NULL,
-    version int DEFAULT 1,
-    is_deleted smallint DEFAULT 0,
-    PRIMARY KEY (id)
-);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_app_project ON testnet_asset_app (project_id);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_app_project_create_time ON testnet_asset_app (project_id, create_time DESC);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_app_package ON testnet_asset_app (package_name);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_app_web_id ON testnet_asset_app (web_id);
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_app_status ON testnet_asset_app (status);
-
--- ============================================================
--- TESTNET-5187: 漏洞可信生命周期状态机 / Proof Capsule / 复测闭环
---   仅触碰漏洞表与复测记录表; 全部幂等 (IF NOT EXISTS), 对既有数据无破坏。
---   可信状态 (写入既有 vul_status 值域, 历史值经 vultrust.MapLegacy 安全映射):
---   SUSPECTED / VERIFIED_BY_AGENT / FALSE_POSITIVE / RETESTING / FIXED
--- ============================================================
-
--- 1. 证据胶囊与阴性沉淀字段
-ALTER TABLE testnet_asset_vul ADD COLUMN IF NOT EXISTS proof_capsule jsonb DEFAULT NULL;
-ALTER TABLE testnet_asset_vul ADD COLUMN IF NOT EXISTS false_positive_reason text;
-ALTER TABLE testnet_asset_vul ADD COLUMN IF NOT EXISTS false_positive_fingerprint varchar(256) DEFAULT NULL;
-CREATE INDEX IF NOT EXISTS idx_testnet_asset_vul_project_vul_status ON testnet_asset_vul (project_id, vul_status);
-
--- 2. 复测记录表: 幂等键 + 复测派发载荷快照 (quick_check)
-ALTER TABLE testnet_asset_vul_retest ADD COLUMN IF NOT EXISTS idempotency_key varchar(128) DEFAULT NULL;
-ALTER TABLE testnet_asset_vul_retest ADD COLUMN IF NOT EXISTS request_payload jsonb DEFAULT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS uk_vul_retest_idempotency
-    ON testnet_asset_vul_retest (vul_id, idempotency_key)
-    WHERE is_deleted = false AND idempotency_key IS NOT NULL;
-
--- ============================================================
--- TESTNET-5188: 复用 testnet-client 节点的受控内网探针定向探测代理
---   仅新增节点能力开关列与探测审计表; 全部幂等 (IF NOT EXISTS)。
---   边界: 不新增任何 OOB 回调相关表或路由 (OOB 保留在 Gatyusha 侧)。
--- ============================================================
-
--- 1. 节点探测代理能力开关 (默认关闭: 仅显式授权节点允许承接定向探测转发)
-ALTER TABLE testnet_client ADD COLUMN IF NOT EXISTS probe_proxy_enabled boolean NOT NULL DEFAULT FALSE;
-
--- 2. 定向探测审计表: 每次代理探测 (放行与拦截) 完整留痕,
---    是节点管理页「最近代理探测审计计数/记录」的数据源。
-CREATE TABLE IF NOT EXISTS testnet_probe_audit_log (
-    id varchar(64) NOT NULL,
-    project_id varchar(64) NOT NULL,
-    node_id varchar(64) DEFAULT NULL,
-    caller varchar(64) DEFAULT NULL,
-    probe_type varchar(16) NOT NULL DEFAULT '',
-    target varchar(768) NOT NULL DEFAULT '',
-    method varchar(16) DEFAULT NULL,
-    outcome varchar(24) NOT NULL DEFAULT '',
-    status_code int DEFAULT NULL,
-    duration_ms bigint DEFAULT NULL,
-    block_reason varchar(512) DEFAULT NULL,
-    error_message varchar(1024) DEFAULT NULL,
-    task_id varchar(64) DEFAULT NULL,
-    detail jsonb DEFAULT NULL,
-    create_time timestamp DEFAULT NULL,
-    PRIMARY KEY (id)
-);
-CREATE INDEX IF NOT EXISTS idx_probe_audit_project_time ON testnet_probe_audit_log (project_id, create_time DESC);
-CREATE INDEX IF NOT EXISTS idx_probe_audit_node_time ON testnet_probe_audit_log (node_id, create_time DESC);
-
--- ============================================================
--- TESTNET-5196: JWT 吊销状态外置（多副本共享）
---   登出/刷新轮换的令牌吊销（jti）与用户级撤销基线（revoked_before）
---   统一落到 testnet 库，使共享同一库的多副本 Handler 立即互相感知。
---   幂等（IF NOT EXISTS），不破坏既有数据；增量迁移 0002 同源。
--- ============================================================
-
-CREATE TABLE IF NOT EXISTS testnet_jwt_revoked_token (
-    jti varchar(128) NOT NULL,
-    expires_at bigint NOT NULL,
-    revoked_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (jti)
-);
-CREATE INDEX IF NOT EXISTS idx_testnet_jwt_revoked_token_expires_at
-    ON testnet_jwt_revoked_token (expires_at);
-
-CREATE TABLE IF NOT EXISTS testnet_jwt_user_revocation (
-    user_id varchar(64) NOT NULL,
-    revoked_before bigint NOT NULL,
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (user_id)
-);
-CREATE INDEX IF NOT EXISTS idx_testnet_jwt_user_revocation_before
-    ON testnet_jwt_user_revocation (revoked_before);

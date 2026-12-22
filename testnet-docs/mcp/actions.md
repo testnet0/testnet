@@ -32,7 +32,7 @@ TestNet 的 11 个核心门面工具中，8 个通过 `action` 参数覆盖一�
 | `await` | 批量挂起等待多个任务完成 |
 | `status` / `query` | 任务状态查询 |
 | `logs` | 增量控制台日志流（`offset`/`limit` 翻页） |
-| `view_output` | 查看任务结构化产出（`offset`/`limit` 为 UTF-8 字节，按返回的 `next_offset` 续读；emoji 等多字节字符不会被截断成半个） |
+| `view_output` | 查看任务结构化产出 |
 | `retry` | 重试 FAILED/CANCELLED 终态任务（生成新任务，尊重 max_retries 上限） |
 | `cancel` | 取消排队中或执行中的任务 |
 
@@ -52,7 +52,7 @@ TestNet 的 11 个核心门面工具中，8 个通过 `action` 参数覆盖一�
 |--------|------|
 | `relay` | 单步 HTTP 中继发包并自动留痕（支持 `autoRegisterAsset` 自动登记资产） |
 | `batch` | 高并发路径/参数批量探活（`{{FUZZ}}` 占位符） |
-| `view_body` | 分片查看指定留痕的完整 Body（`part=res` 默认响应体 / `part=req` 请求体；UTF-8 字节边界对齐） |
+| `view_body` | 分片查看指定留痕的完整 Body（UTF-8 字节边界对齐） |
 | `diff` | 两条留痕 / 两次请求的响应差分比对 |
 | `list_records` | 按项目/资产范围分页检索留痕（支持 `changedSince` 增量游标） |
 | `get_record` | 读取单条留痕完整请求/响应详情 |

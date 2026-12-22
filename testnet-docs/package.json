@@ -10,15 +10,11 @@
   },
   "devDependencies": {
     "sass-embedded": "^1.104.1",
-    "vite": "^6.4.3",
     "vitepress": "^1.6.3"
   },
   "dependencies": {
     "mermaid": "^11.17.2",
     "vitepress-plugin-mermaid": "^2.0.17",
     "vitepress-theme-teek": "^1.6.2"
-  },
-  "overrides": {
-    "vite": "^6.4.3"
   }
 }

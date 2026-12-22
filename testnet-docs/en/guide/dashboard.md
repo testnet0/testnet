@@ -53,7 +53,7 @@ Three charts present the project's overall risk posture:
 
 - **Vulnerability Severity Distribution**: vulnerabilities by critical/high/medium/low/info;
 - **Asset Discovery Trend**: asset growth curve over time;
-- **Risk & Execution Signals**: five 0-100 risk ratios (vulnerability risk, high-risk vulnerability ratio, failed-task ratio, node offline rate, new-exposure ratio) — higher values need attention first.
+- **Security Posture Radar**: a multi-dimensional overview.
 
 ---
 

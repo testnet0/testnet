@@ -76,16 +76,6 @@ Click **"History"** in the action column of any record to open the historical au
 2. **Side-by-Side Diff**: Highlights values before and after the modification (e.g., port list expanded from `80` to `80, 8080`, status changed from `PENDING` to `ACTIVE`);
 3. **One-Click Rollback**: If an automated scan incorrectly overwrote attributes, click **"Rollback"** on any previous version to instantly restore the asset snapshot.
 
-### Change Type (`changeType`) Contract
-The `changeType` field of an audit record identifies the operation. The display layer **never compares Chinese literals directly**: it normalizes the raw value into an upper snake-case enum code first (ignoring case, spaces, hyphens and underscores).
-
-| Enum code | Meaning | Notes |
-| :--- | :--- | :--- |
-| `IMPORT_CREATE` | Import create | Assets created by an Excel bulk import |
-| `IMPORT_UPDATE` | Import update | Existing assets overwritten by an Excel bulk import |
-
-For backward compatibility the legacy Chinese literals `导入新增` / `导入更新` still map to these codes and are kept for one release. New enum values added by the backend are recognized without touching the string-sniffing display logic again.
-
 ---
 
 ## Related Documentation
